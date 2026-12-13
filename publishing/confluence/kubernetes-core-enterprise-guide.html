@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kubernetes Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../KUBERNETES_CORE_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Kubernetes Enterprise Guide</h1>
+    
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-executive-overview">1. Executive Overview</a></li><li><a href="#section-3-2-control-plane-architecture-internals">2. Control Plane Architecture &amp; Internals</a></li><li><a href="#section-4-3-worker-node-architecture-cri">3. Worker Node Architecture &amp; CRI</a></li><li><a href="#section-5-4-pod-lifecycle-container-mechanics">4. Pod Lifecycle &amp; Container Mechanics</a></li><li><a href="#section-6-5-workload-controllers-deep-dive">5. Workload Controllers Deep Dive</a></li><li><a href="#section-7-6-container-network-interface-cni-pod-networking">6. Container Network Interface (CNI) &amp; Pod Networking</a></li><li><a href="#section-8-7-services-traffic-routing">7. Services &amp; Traffic Routing</a></li><li><a href="#section-9-8-storage-container-storage-interface-csi-pvs-pvcs">8. Storage: Container Storage Interface (CSI), PVs &amp; PVCs</a></li><li><a href="#section-10-9-complete-production-workload-manifest">9. Complete Production Workload Manifest</a></li><li><a href="#section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</a></li><li><a href="#section-12-11-advanced-scheduling-taints-tolerations-affinity">11. Advanced Scheduling: Taints, Tolerations &amp; Affinity</a></li><li><a href="#section-13-12-autoscaling-architecture-hpa-vpa-karpenter">12. Autoscaling Architecture: HPA, VPA &amp; Karpenter</a></li><li><a href="#section-14-13-security-rbac-pod-security-standards-pss">13. Security, RBAC &amp; Pod Security Standards (PSS)</a></li><li><a href="#section-15-14-configuration-external-secrets-operator-eso">14. Configuration &amp; External Secrets Operator (ESO)</a></li><li><a href="#section-16-15-cluster-high-availability-multi-az-nodes">15. Cluster High Availability &amp; Multi-AZ Nodes</a></li><li><a href="#section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</a></li><li><a href="#section-18-17-resource-sizing-cpu-throttling">17. Resource Sizing &amp; CPU Throttling</a></li><li><a href="#section-19-18-architectural-comparison-k8s-vs-nomad-vs-aws-ecs">18. Architectural Comparison: K8s vs. Nomad vs. AWS ECS</a></li><li><a href="#section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</a></li><li><a href="#section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</a></li></ol></details>
+    <article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform Engineers, SREs, Kubernetes Administrators, DevOps Architects, Systems Engineers</li>
+<li><strong>Target Engine</strong> — Kubernetes v1.28+ (CRI containerd / eBPF Cilium / API v1)</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / Container Orchestration</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>Kubernetes (K8s) is the industry-standard, open-source container orchestration engine for automating the deployment, scaling, networking, and management of containerized applications. Operating on a declarative desired-state model, Kubernetes continuously reconciles live infrastructure against an immutable distributed ledger (<code>etcd</code>) across heterogeneous bare-metal and multi-cloud compute tiers.</p>
+<h2 id="section-2-1-executive-overview">1. Executive Overview</h2>
+<h3>The Container Sprawl Dilemma</h3>
+<p>Deploying isolated Docker containers via ad-hoc scripts works for 5 containers. At 500 containers, manual operations collapse:</p>
+<ol>
+<li><strong>Node Failure Amnesia:</strong> When a physical server dies at 3:00 AM, containers running on that node vanish. No system exists to detect the failure, reschedule the workload, and rewire DNS automatically.</li>
+<li><strong>Resource Starvation &amp; Packing Inefficiencies:</strong> Without bin-packing algorithms, servers sit either at 95% CPU (crashing adjacent apps) or 5% CPU (burning cloud budget).</li>
+<li><strong>Network Isolation &amp; Service Discovery:</strong> Containers require dynamic IP routing, load balancing, SSL termination, and automated health probing that adapts to constant lifecycle churn.</li>
+</ol>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/kubernetes-core-enterprise-guide/diagram-01.png"><img alt="The Container Sprawl Dilemma (flow diagram). Shows Ad-Hoc Docker Container Sprawl; Host Node Dies (Hardware Fault); 50 Containers Offline; Manual SRE Intervention Required (Hours of Outage)." loading="lazy" src="../../assets/kubernetes-core-enterprise-guide/diagram-01.png"/></a><figcaption><p data-caption="">Figure 1. The Container Sprawl Dilemma (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The Container Sprawl Dilemma (flow diagram). Shows Ad-Hoc Docker Container Sprawl; Host Node Dies (Hardware Fault); 50 Containers Offline; Manual SRE Intervention Required (Hours of Outage).</p></details></div></figcaption></figure>
+
+<h3>The Declarative Reconciliation Loop</h3>
+<p>When observed and desired state differ, the controller takes steps to bring them back into alignment.</p>
+<p>Kubernetes does not execute "one-shot" scripts. Controllers loop indefinitely:</p>
+<ol>
+<li><strong>Observe:</strong> Interrogate the real-world cluster state via API watches.</li>
+<li><strong>Diff:</strong> Compare real-world state against the specification declared in <code>etcd</code>.</li>
+<li><strong>Act:</strong> Issue API calls to bring real-world infrastructure into alignment.</li>
+</ol>
+<h2 id="section-3-2-control-plane-architecture-internals">2. Control Plane Architecture &amp; Internals</h2>
+<p>The Control Plane makes global decisions about the cluster (scheduling, event detection, workload management):</p>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/kubernetes-core-enterprise-guide/diagram-02.png"><img alt="Control Plane Architecture &amp; Internals (flow diagram). Shows Kubernetes Control Plane Tier; 1. kube-apiserver\n(REST API, Auth, Admission Control, Schema Validation); 3. kube-scheduler\n(Filters &amp; Scores Nodes for Pod Placement); 4. kube-controller-manager\n(Node, Deployment, EndpointSlice Controllers)." loading="lazy" src="../../assets/kubernetes-core-enterprise-guide/diagram-02.png"/></a><figcaption><p data-caption="">Figure 2. Control Plane Architecture &amp; Internals (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Control Plane Architecture &amp; Internals (flow diagram). Shows Kubernetes Control Plane Tier; 1. kube-apiserver\n(REST API, Auth, Admission Control, Schema Validation); 3. kube-scheduler\n(Filters &amp; Scores Nodes for Pod Placement); 4. kube-controller-manager\n(Node, Deployment, EndpointSlice Controllers).</p></details></div></figcaption></figure>
+
+<h3>1. <code>kube-apiserver</code> (The Stateless Gateway)</h3>
+<p>The front-end of the control plane. All components (schedulers, controllers, kubelets, and <code>kubectl</code>) communicate <strong>exclusively</strong> through the API server. It scales horizontally behind a network load balancer.</p>
+<h3>2. <code>etcd</code> (The Source of Truth)</h3>
+<p>A strongly consistent, distributed key-value store implementing the <strong>Raft consensus algorithm</strong>. It stores the complete cluster state.</p>
+<ul>
+<li>Quorum requires an odd number of members: $2N + 1$ (e.g., 3 nodes tolerate 1 failure; 5 nodes tolerate 2 failures).</li>
+<li>Demands high-IOPS NVMe storage (fsync latency &lt; 10ms is mandatory).</li>
+</ul>
+<h3>3. <code>kube-scheduler</code></h3>
+<p>Watches for unassigned Pods (<code>spec.nodeName == ""</code>) and selects the optimal node across two phases:</p>
+<ul>
+<li><strong>Filtering (Predicates):</strong> Eliminates nodes that lack CPU/RAM, violate taints, or fail port collisions.</li>
+<li><strong>Scoring (Priorities):</strong> Ranks surviving nodes to balance workloads across availability zones and hardware topologies.</li>
+</ul>
+<h2 id="section-4-3-worker-node-architecture-cri">3. Worker Node Architecture &amp; CRI</h2>
+<p>Worker nodes run the actual containerized workloads:</p>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/kubernetes-core-enterprise-guide/diagram-03.png"><img alt="Worker Node Architecture &amp; CRI (flow diagram). Shows 1. kubelet Daemon\n(Node Agent: Registers Node, Syncs PodSpecs); 2. Container Runtime (CRI)\n(containerd / CRI-O); 3. kube-proxy / eBPF\n(Manages Service VIPs &amp; iptables); 4. Running Pod Sandboxes\n(cgroups v2 + Linux Namespaces)." loading="lazy" src="../../assets/kubernetes-core-enterprise-guide/diagram-03.png"/></a><figcaption><p data-caption="">Figure 3. Worker Node Architecture &amp; CRI (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>Worker Node Architecture &amp; CRI (flow diagram). Shows 1. kubelet Daemon\n(Node Agent: Registers Node, Syncs PodSpecs); 2. Container Runtime (CRI)\n(containerd / CRI-O); 3. kube-proxy / eBPF\n(Manages Service VIPs &amp; iptables); 4. Running Pod Sandboxes\n(cgroups v2 + Linux Namespaces).</p></details></div></figcaption></figure>
+
+<h3>The Container Runtime Interface (CRI)</h3>
+<p>The <code>kubelet</code> does not execute Docker directly. It communicates with runtimes like <strong>containerd</strong> or <strong>CRI-O</strong> via gRPC over local Unix domain sockets, enforcing Linux kernel isolation:</p>
+<ul>
+<li><strong>Namespaces:</strong> Isolates PID (processes), NET (networking), MNT (filesystems), and IPC.</li>
+<li><strong>cgroups v2:</strong> Enforces hard limits on CPU shares, memory caps, and disk I/O.</li>
+</ul>
+<h2 id="section-5-4-pod-lifecycle-container-mechanics">4. Pod Lifecycle &amp; Container Mechanics</h2>
+<p>A <strong>Pod</strong> is the atomic, smallest schedulable computing unit in Kubernetes. It encapsulates one or more containers sharing:</p>
+<ol>
+<li><strong>Network Namespace:</strong> Shared IP address, loopback interface (<code>localhost</code>), and port space.</li>
+<li><strong>Storage Volumes:</strong> Shared filesystem mounts between containers.</li>
+</ol>
+<figure data-file="diagram-04.png" data-marker="FIGURE 4 PNG"><a href="../../assets/kubernetes-core-enterprise-guide/diagram-04.png"><img alt="Pod Lifecycle &amp; Container Mechanics (flow diagram). Shows Pod Boundary: 10.244.1.15; Pause Container (Holds Network Namespace Open); Init Container (Runs database migration, then exits 0); Primary Application Container (Port 8080)." loading="lazy" src="../../assets/kubernetes-core-enterprise-guide/diagram-04.png"/></a><figcaption><p data-caption="">Figure 4. Pod Lifecycle &amp; Container Mechanics (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-enterprise-guide/diagram-04.png">Download diagram-04.png</a><details><summary>Alt text</summary><p>Pod Lifecycle &amp; Container Mechanics (flow diagram). Shows Pod Boundary: 10.244.1.15; Pause Container (Holds Network Namespace Open); Init Container (Runs database migration, then exits 0); Primary Application Container (Port 8080).</p></details></div></figcaption></figure>
+
+<h3>Health Probes: Startup vs. Liveness vs. Readiness</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>PROBE TYPE</th>
+<th>OPERATIONAL QUESTION</th>
+<th>ACTION ON FAILURE</th>
+<th>PRIMARY USE CASE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>StartupProbe</strong></td>
+<td>Has the application booted?</td>
+<td>Kills container &amp; restarts (Blocks liveness/readiness)</td>
+<td>Slow legacy apps (Java JVM boot)</td>
+</tr>
+<tr>
+<td><strong>LivenessProbe</strong></td>
+<td>Is the process deadlocked?</td>
+<td>Kills container &amp; restarts</td>
+<td>Unresponsive hangs, memory leaks</td>
+</tr>
+<tr>
+<td><strong>ReadinessProbe</strong></td>
+<td>Can it take live traffic?</td>
+<td>Removes Pod IP from Service EndpointSlice (No Restart!)</td>
+<td>Warmup phases, busy database caches</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-6-5-workload-controllers-deep-dive">5. Workload Controllers Deep Dive</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>CONTROLLER</th>
+<th>STATE MODEL</th>
+<th>USE CASE &amp; LIFECYCLE BEHAVIOR</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Deployment</strong></td>
+<td>Stateless</td>
+<td>Standard web APIs; rolling updates via declarative <code>maxSurge</code> and <code>maxUnavailable</code>.</td>
+</tr>
+<tr>
+<td><strong>StatefulSet</strong></td>
+<td>Stateful (Stable Identity)</td>
+<td>Databases (Postgres, Cassandra, ZooKeeper); stable network names (<code>pod-0</code>) &amp; unique PVCs.</td>
+</tr>
+<tr>
+<td><strong>DaemonSet</strong></td>
+<td>Node-Bound (1 per Node)</td>
+<td>Node agents (Cilium, Datadog, Prom NodeExp).</td>
+</tr>
+<tr>
+<td><strong>Job / CronJob</strong></td>
+<td>Batch / Scheduled Run-to-Completion</td>
+<td>Database backups, batch ETL jobs.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-7-6-container-network-interface-cni-pod-networking">6. Container Network Interface (CNI) &amp; Pod Networking</h2>
+<p>The fundamental Kubernetes networking rule states:</p>
+<blockquote>
+<p><strong>Every Pod gets its own routable IP address. Every Pod can communicate with every other Pod in the cluster without Network Address Translation (NAT).</strong></p>
+</blockquote>
+<figure data-file="diagram-05.png" data-marker="FIGURE 5 PNG"><a href="../../assets/kubernetes-core-enterprise-guide/diagram-05.png"><img alt="Container Network Interface (CNI) &amp; Pod Networking (flow diagram). Shows Pod A (10.244.1.10) on Node 01; CNI Plugin (eBPF / VXLAN); Physical Host Network (VPC / Underlay); Pod B (10.244.2.20) on Node 02." loading="lazy" src="../../assets/kubernetes-core-enterprise-guide/diagram-05.png"/></a><figcaption><p data-caption="">Figure 5. Container Network Interface (CNI) &amp; Pod Networking (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-enterprise-guide/diagram-05.png">Download diagram-05.png</a><details><summary>Alt text</summary><p>Container Network Interface (CNI) &amp; Pod Networking (flow diagram). Shows Pod A (10.244.1.10) on Node 01; CNI Plugin (eBPF / VXLAN); Physical Host Network (VPC / Underlay); Pod B (10.244.2.20) on Node 02.</p></details></div></figcaption></figure>
+
+<h3>Modern CNI Standard: Cilium (eBPF) vs. Calico (iptables)</h3>
+<ul>
+<li><strong>Legacy Calico/Flannel (iptables/IPVS):</strong> Routes packets via complex kernel iptables rules. When clusters reach 10,000+ services, iptables rule evaluation slows network throughput.</li>
+<li><strong>Modern Cilium (eBPF):</strong> Attaches directly to Linux kernel socket buffers using <strong>Extended Berkeley Packet Filter (eBPF)</strong>, bypassing iptables entirely for ultra-low latency and microsegmentation security.</li>
+</ul>
+<h2 id="section-8-7-services-traffic-routing">7. Services &amp; Traffic Routing</h2>
+<p>A Kubernetes <strong>Service</strong> provides a stable virtual IP (<code>ClusterIP</code>) and DNS name for an ephemeral pool of Pods:</p>
+<figure data-file="diagram-06.png" data-marker="FIGURE 6 PNG"><a href="../../assets/kubernetes-core-enterprise-guide/diagram-06.png"><img alt="Services &amp; Traffic Routing (flow diagram). Shows Client / Ingress; Service ClusterIP: 10.96.0.100:80; kube-proxy / eBPF Direct Route Engine; EndpointSlice (Healthy Pods Verified by ReadinessProbes)." loading="lazy" src="../../assets/kubernetes-core-enterprise-guide/diagram-06.png"/></a><figcaption><p data-caption="">Figure 6. Services &amp; Traffic Routing (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-enterprise-guide/diagram-06.png">Download diagram-06.png</a><details><summary>Alt text</summary><p>Services &amp; Traffic Routing (flow diagram). Shows Client / Ingress; Service ClusterIP: 10.96.0.100:80; kube-proxy / eBPF Direct Route Engine; EndpointSlice (Healthy Pods Verified by ReadinessProbes).</p></details></div></figcaption></figure>
+
+<h2 id="section-9-8-storage-container-storage-interface-csi-pvs-pvcs">8. Storage: Container Storage Interface (CSI), PVs &amp; PVCs</h2>
+<p>Kubernetes decouples storage infrastructure from application logic via three abstraction layers:</p>
+<figure data-file="diagram-07.png" data-marker="FIGURE 7 PNG"><a href="../../assets/kubernetes-core-enterprise-guide/diagram-07.png"><img alt="Storage Container Storage Interface (CSI) PVs &amp; PVCs (flow diagram). Shows PersistentVolumeClaim (PVC)\n'I need 50GB SSD'; StorageClass\n(AWS gp3 / Ceph / Local NVMe); AWS EBS / Cloud Block Store; PersistentVolume (PV)\n(Allocated 50GB Volume)." loading="lazy" src="../../assets/kubernetes-core-enterprise-guide/diagram-07.png"/></a><figcaption><p data-caption="">Figure 7. Storage Container Storage Interface (CSI) PVs &amp; PVCs (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-enterprise-guide/diagram-07.png">Download diagram-07.png</a><details><summary>Alt text</summary><p>Storage Container Storage Interface (CSI) PVs &amp; PVCs (flow diagram). Shows PersistentVolumeClaim (PVC)\n'I need 50GB SSD'; StorageClass\n(AWS gp3 / Ceph / Local NVMe); AWS EBS / Cloud Block Store; PersistentVolume (PV)\n(Allocated 50GB Volume).</p></details></div></figcaption></figure>
+
+<h2 id="section-10-9-complete-production-workload-manifest">9. Complete Production Workload Manifest</h2>
+<p>Below is an enterprise-grade production manifest incorporating readiness/liveness probes, resource requests/limits, Pod Disruption Budgets, and Topology Spread Constraints.</p>
+<pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-api
+  namespace: production
+  labels:
+    app.kubernetes.io/name: payment-api
+    app.kubernetes.io/part-of: financial-gateway
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0       # Guarantees zero downtime during rolling upgrades!
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payment-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: payment-api
+    spec:
+      # Spread Pods evenly across physical Availability Zones
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: payment-api
+
+      # Run container as unprivileged non-root user
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+
+      containers:
+        - name: api
+          image: registry.company.internal/payment-api:v2.4.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+
+          # Guaranteed QoS Class: Requests strictly equal Limits
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            failureThreshold: 30
+            periodSeconds: 2
+
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+
+          livenessProbe:
+            httpGet:
+              path: /live
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payment-api-pdb
+  namespace: production
+spec:
+  minAvailable: 2             # Protects against node drains &amp; voluntary disruptions
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payment-api
+</code></pre>
+<h2 id="section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</h2>
+<p>Test Kubernetes self-healing and zero-downtime rolling updates locally using <code>kind</code> (Kubernetes in Docker).</p>
+<h3>Step 1: Create a Multi-Node Cluster (<code>kind-config.yaml</code>)</h3>
+<pre><code class="language-yaml">kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+</code></pre>
+<pre><code class="language-bash">kind create cluster --config kind-config.yaml --name sre-lab
+kubectl get nodes -o wide
+</code></pre>
+<h3>Step 2: Deploy Workload and Test Self-Healing</h3>
+<pre><code class="language-bash"># 1. Deploy test web application
+kubectl create deployment web-demo --image=nginx:alpine --replicas=3
+
+# 2. Kill an active Pod manually
+POD_NAME=$(kubectl get pods -l app=web-demo -o jsonpath='{.items[0].metadata.name}')
+kubectl delete pod $POD_NAME
+
+# 3. Observe the Controller instantly spawning a replacement pod!
+kubectl get pods -w
+</code></pre>
+<h3>Step 3: Cleanup</h3>
+<pre><code class="language-bash">kind delete cluster --name sre-lab
+</code></pre>
+<h2 id="section-12-11-advanced-scheduling-taints-tolerations-affinity">11. Advanced Scheduling: Taints, Tolerations &amp; Affinity</h2>
+<p>Control exactly where workloads execute:</p>
+<pre><code class="language-yaml"># 1. Taints on specialized GPU Node:
+# kubectl taint nodes gpu-node-01 dedicated=gpu:NoSchedule
+
+# 2. Pod Toleration to execute on the GPU Node:
+spec:
+  tolerations:
+    - key: "dedicated"
+      operator: "Equal"
+      value: "gpu"
+      effect: "NoSchedule"
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: node.kubernetes.io/instance-type
+                operator: In
+                values: ["g4dn.xlarge"]
+</code></pre>
+<h2 id="section-13-12-autoscaling-architecture-hpa-vpa-karpenter">12. Autoscaling Architecture: HPA, VPA &amp; Karpenter</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>ENGINE</th>
+<th>DIMENSION SCALED</th>
+<th>OPERATIONAL MECHANISM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>HPA</strong></td>
+<td>Horizontal (More Pods)</td>
+<td>Adjusts replica count based on CPU, RAM, or KEDA</td>
+</tr>
+<tr>
+<td><strong>VPA</strong></td>
+<td>Vertical (Bigger Pods)</td>
+<td>Adjusts CPU/RAM requests (Requires pod restart)</td>
+</tr>
+<tr>
+<td><strong>Karpenter / CA</strong></td>
+<td>Node Tier (More Bare Metal)</td>
+<td>Directly provisions cloud VMs based on pending pods</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-14-13-security-rbac-pod-security-standards-pss">13. Security, RBAC &amp; Pod Security Standards (PSS)</h2>
+<p>Enforce the <strong>Restricted</strong> Pod Security Standard across production namespaces:</p>
+<pre><code class="language-yaml">apiVersion: v1
+kind: Namespace
+metadata:
+  name: production
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+</code></pre>
+<p><em>Blocks containers running as root, prevents privilege escalation, and restricts host path mounts automatically.</em></p>
+<h2 id="section-15-14-configuration-external-secrets-operator-eso">14. Configuration &amp; External Secrets Operator (ESO)</h2>
+<p>Never store plain text passwords in Kubernetes Secrets. Use <strong>External Secrets Operator</strong> to synchronize credentials directly from AWS Secrets Manager or HashiCorp Vault:</p>
+<figure data-file="diagram-08.png" data-marker="FIGURE 8 PNG"><a href="../../assets/kubernetes-core-enterprise-guide/diagram-08.png"><img alt="Configuration &amp; External Secrets Operator (ESO) (flow diagram). Shows AWS Secrets Manager / Vault; External Secrets Operator; Kubernetes Secret (Auto-Rotated); Application Pod." loading="lazy" src="../../assets/kubernetes-core-enterprise-guide/diagram-08.png"/></a><figcaption><p data-caption="">Figure 8. Configuration &amp; External Secrets Operator (ESO) (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-enterprise-guide/diagram-08.png">Download diagram-08.png</a><details><summary>Alt text</summary><p>Configuration &amp; External Secrets Operator (ESO) (flow diagram). Shows AWS Secrets Manager / Vault; External Secrets Operator; Kubernetes Secret (Auto-Rotated); Application Pod.</p></details></div></figcaption></figure>
+
+<h2 id="section-16-15-cluster-high-availability-multi-az-nodes">15. Cluster High Availability &amp; Multi-AZ Nodes</h2>
+<p>Production Kubernetes clusters distribute control plane and worker nodes across three physical Availability Zones:</p>
+<figure data-file="diagram-09.png" data-marker="FIGURE 9 PNG"><a href="../../assets/kubernetes-core-enterprise-guide/diagram-09.png"><img alt="Cluster High Availability &amp; Multi-AZ Nodes (flow diagram). Shows Multi-AZ Resilience (Region us-east-1); Availability Zone A; Control Plane 01 (etcd); Worker Nodes." loading="lazy" src="../../assets/kubernetes-core-enterprise-guide/diagram-09.png"/></a><figcaption><p data-caption="">Figure 9. Cluster High Availability &amp; Multi-AZ Nodes (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-enterprise-guide/diagram-09.png">Download diagram-09.png</a><details><summary>Alt text</summary><p>Cluster High Availability &amp; Multi-AZ Nodes (flow diagram). Shows Multi-AZ Resilience (Region us-east-1); Availability Zone A; Control Plane 01 (etcd); Worker Nodes.</p></details></div></figcaption></figure>
+
+<h2 id="section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</h2>
+<figure data-file="diagram-10.png" data-marker="FIGURE 10 PNG"><a href="../../assets/kubernetes-core-enterprise-guide/diagram-10.png"><img alt="Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Pod Fails to Run; App boots then crashes\nCheck: kubectl logs --previous; App exceeded memory limit\nCheck: Increase resources.limits.memory; Image not found or no credentials\nCheck: Image name, tag, imagePullSecrets." loading="lazy" src="../../assets/kubernetes-core-enterprise-guide/diagram-10.png"/></a><figcaption><p data-caption="">Figure 10. Troubleshooting &amp; Incident Response Runbook (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-enterprise-guide/diagram-10.png">Download diagram-10.png</a><details><summary>Alt text</summary><p>Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Pod Fails to Run; App boots then crashes\nCheck: kubectl logs --previous; App exceeded memory limit\nCheck: Increase resources.limits.memory; Image not found or no credentials\nCheck: Image name, tag, imagePullSecrets.</p></details></div></figcaption></figure>
+
+<h2 id="section-18-17-resource-sizing-cpu-throttling">17. Resource Sizing &amp; CPU Throttling</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>QoS CLASS</th>
+<th>RESOURCE CONFIGURATION</th>
+<th>EVICTION PRIORITY (WHEN NODE RUNS OUT OF RAM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Guaranteed</strong></td>
+<td>Requests strictly equal Limits</td>
+<td><strong>Lowest Priority</strong> (Last to be evicted)</td>
+</tr>
+<tr>
+<td><em>(Production Standard)</em></td>
+<td>for both CPU and Memory</td>
+<td></td>
+</tr>
+<tr>
+<td><strong>Burstable</strong></td>
+<td>Requests are less than Limits</td>
+<td>Moderate Priority</td>
+</tr>
+<tr>
+<td><strong>BestEffort</strong></td>
+<td>Zero requests and zero limits</td>
+<td><strong>First to be terminated immediately</strong></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>[!WARNING]
+<strong>The CPU Throttling Trap:</strong> If you set CPU limits too low, the Linux Completely Fair Scheduler (CFS) throttles container threads even if total node CPU is 80% idle! Benchmark your CPU limits using Prometheus throttling metrics (<code>container_cpu_cfs_throttled_periods_total</code>).</p>
+</blockquote>
+<h2 id="section-19-18-architectural-comparison-k8s-vs-nomad-vs-aws-ecs">18. Architectural Comparison: K8s vs. Nomad vs. AWS ECS</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>ATTRIBUTE</th>
+<th>KUBERNETES</th>
+<th>HASHICORP NOMAD</th>
+<th>AWS ECS / FARGATE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Complexity</td>
+<td><strong>High</strong> (Massive feature-set)</td>
+<td>Low (Single Go binary)</td>
+<td>Low (Fully Managed)</td>
+</tr>
+<tr>
+<td>Portability</td>
+<td>**100% Universal Multi-Cloud</td>
+<td>Multi-Cloud / Bare Metal</td>
+<td>AWS Lock-in</td>
+</tr>
+<tr>
+<td>Ecosystem &amp; Plugins</td>
+<td><strong>Largest in History</strong> (CNCF)</td>
+<td>Moderate</td>
+<td>AWS-centric</td>
+</tr>
+<tr>
+<td>Extensibility</td>
+<td>Custom CRDs &amp; Operators</td>
+<td>Plugins</td>
+<td>AWS Task Definition</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Anti-Pattern</th>
+<th style="text-align:left">Operational Risk</th>
+<th style="text-align:left">Architectural Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Missing Readiness Probes</strong></td>
+<td style="text-align:left">Traffic is routed to dead or uninitialized pods, causing 502 errors.</td>
+<td style="text-align:left">Configure an explicit <code>readinessProbe</code> checking an internal endpoint.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Missing Resource Requests</strong></td>
+<td style="text-align:left">Kubernetes schedules blind; one runaway pod starves node neighbors.</td>
+<td style="text-align:left">Always define <code>requests.cpu</code> and <code>requests.memory</code> on every container.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Running 1 Replica in Production</strong></td>
+<td style="text-align:left">Node drain or crash causes an immediate total application outage.</td>
+<td style="text-align:left">Run at least 3 replicas with a <code>PodDisruptionBudget</code> (<code>minAvailable: 2</code>).</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Storing Secrets in Git</strong></td>
+<td style="text-align:left">Immediate security compliance violation.</td>
+<td style="text-align:left">Use External Secrets Operator or Sealed Secrets.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</h2>
+<p>Before rolling any application or cluster into production:</p>
+<h3>1. Workload Resilience &amp; Scheduling</h3>
+<ul>
+<li>[ ] Deployments run at least <strong>3 replicas</strong> with <code>maxUnavailable: 0</code>.</li>
+<li>[ ] <code>PodDisruptionBudget</code> is configured with <code>minAvailable: 2</code>.</li>
+<li>[ ] <code>topologySpreadConstraints</code> distributes pods across separate physical Availability Zones.</li>
+<li>[ ] Every container declares explicit <code>requests</code> and <code>limits</code> for CPU and Memory.</li>
+</ul>
+<h3>2. Health &amp; Traffic Routing</h3>
+<ul>
+<li>[ ] <code>readinessProbe</code> and <code>livenessProbe</code> are configured with appropriate grace periods.</li>
+<li>[ ] Startup probes are defined for applications with long initialization times (&gt;15s).</li>
+<li>[ ] Service EndpointSlices verify healthy pod IPs before rolling updates complete.</li>
+</ul>
+<h3>3. Security &amp; Governance</h3>
+<ul>
+<li>[ ] Pods run as unprivileged, non-root users (<code>runAsNonRoot: true</code>).</li>
+<li>[ ] Production namespaces enforce <code>pod-security.kubernetes.io/enforce: restricted</code>.</li>
+<li>[ ] RBAC least privilege is verified; zero service accounts have cluster-admin access.</li>
+</ul>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

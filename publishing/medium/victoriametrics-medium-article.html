@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VictoriaMetrics and vmagent: Operating a Metrics Pipeline at Scale</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../VICTORIAMETRICS_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">VictoriaMetrics and vmagent: Operating a Metrics Pipeline at Scale</h1>
+    <p class="lede" id="subtitle">Follow metrics from scrapers through storage and query components, and examine buffering, cardinality, and MetricsQL.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-victoriametrics-cluster-architecture">VictoriaMetrics cluster architecture</a></li><li><a href="#section-2-scraping-and-disk-backed-buffering-with-vmagent">Scraping and disk-backed buffering with vmagent</a></li><li><a href="#section-3-managing-high-cardinality-metrics">Managing high-cardinality metrics</a></li><li><a href="#section-4-promql-and-metricsql">PromQL and MetricsQL</a></li><li><a href="#section-5-running-a-local-victoriametrics-instance">Running a local VictoriaMetrics instance</a></li><li><a href="#section-6-metrics-operations-checklist">Metrics operations checklist</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/victoriametrics-medium-article/cover.png"><img alt="VictoriaMetrics — A metrics ingestion pipeline. Scrape targets → vmagent queue → Metrics storage." loading="lazy" src="../../assets/victoriametrics-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/victoriametrics-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>VictoriaMetrics — A metrics ingestion pipeline. Scrape targets → vmagent queue → Metrics storage.</p></details></div></figcaption></figure>
+<p>A single high-cardinality label can create a large number of time series after a deployment.</p>
+<p>It’s 3:00 PM on a Tuesday. A development team rolls out a new microservice release. Unbeknownst to them, someone accidentally added <code>user_id</code> or <code>order_uuid</code> as a metric label.</p>
+<p>Within 4 minutes, the number of active time-series skyrockets from 200,000 to 12,000,000.</p>
+<p>Prometheus hits a <strong>High Cardinality Explosion</strong>.</p>
+<p>Its memory usage climbs from 8 GB to 64 GB, hitting the node limit.</p>
+<p>💥 <strong><code>OOMKilled</code></strong>.</p>
+<p>Then comes the real insult: When the container restarts, Prometheus has to replay hours of Write-Ahead Logs (WAL) before it can serve a single query. Your dashboards are completely blind for the next 45 minutes while your team scrambles in an incident room.</p>
+<p>This is the scaling wall of vanilla Prometheus.</p>
+<p>Enter <strong>VictoriaMetrics and <code>vmagent</code></strong>: the high-performance, drop-in replacement that has quietly become the gold standard for high-throughput metric platforms.</p>
+<p>Here is why platform teams are making the switch.</p>
+<h2 id="section-1-victoriametrics-cluster-architecture">VictoriaMetrics cluster architecture</h2>
+<p>Think of Prometheus like a massive, heavy <strong>Cargo Ship</strong>:</p>
+<ul>
+<li>It does everything itself (scrapes targets, stores metrics, computes queries, manages alerts).</li>
+<li>Because it holds the entire active index in RAM, unexpected label spikes cause it to take on water and sink.</li>
+</ul>
+<p><strong>VictoriaMetrics is a decoupled Bullet Train with specialized cars:</strong></p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/victoriametrics-medium-article/illustration-01.png"><img alt="The VictoriaMetrics cluster mental model" loading="lazy" src="../../assets/victoriametrics-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. The VictoriaMetrics cluster mental model.</p><div class="image-meta"><a download="" href="../../assets/victoriametrics-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>The VictoriaMetrics cluster mental model</p></details></div></figcaption></figure>
+
+<ol>
+<li><strong><code>vmagent</code></strong> handles scraping and edge buffering with a tiny memory footprint.</li>
+<li><strong><code>vminsert</code></strong> routes incoming datapoints statelessly.</li>
+<li><strong><code>vmstorage</code></strong> writes compressed data to disk using LSM-tree principles.</li>
+<li><strong><code>vmselect</code></strong> executes lightning-fast PromQL/MetricsQL queries across all storage nodes.</li>
+</ol>
+<p>Each component scales independently. If query volume spikes, scale <code>vmselect</code>. If ingestion doubles, scale <code>vminsert</code>.</p>
+<h2 id="section-2-scraping-and-disk-backed-buffering-with-vmagent">Scraping and disk-backed buffering with vmagent</h2>
+<p>If your central metric database goes down for maintenance or experiences a network partition, what happens to your metrics?</p>
+<p>With standard Prometheus, they are dropped into the void.</p>
+<p>With <strong><code>vmagent</code></strong>, something magical happens:</p>
+<figure data-file="illustration-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/victoriametrics-medium-article/illustration-02.png"><img alt="Scraping and disk-backed buffering with vmagent" loading="lazy" src="../../assets/victoriametrics-medium-article/illustration-02.png"/></a><figcaption><p data-caption="">Figure 2. Scraping and disk-backed buffering with vmagent.</p><div class="image-meta"><a download="" href="../../assets/victoriametrics-medium-article/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>Scraping and disk-backed buffering with vmagent</p></details></div></figcaption></figure>
+
+<p><code>vmagent</code> automatically spools metrics to a persistent local disk queue (<code>-remoteWrite.tmpDataPath</code>). The moment the central database comes back online, <code>vmagent</code> drains the buffer and streams every missing datapoint seamlessly.</p>
+<p><strong>Zero metric gaps. Zero missed alerts.</strong></p>
+<h2 id="section-3-managing-high-cardinality-metrics">Managing high-cardinality metrics</h2>
+<p>Why doesn't VictoriaMetrics OOM when someone dumps 50,000,000 series into it?</p>
+<p>Three architectural reasons:</p>
+<ol>
+<li><strong>Per-Day Inverted Indexing:</strong> Unlike Prometheus, which keeps long-lived indexes in memory, VictoriaMetrics indexes data per day. Queries for recent data only touch today's lean index.</li>
+<li><strong>TSID Lookups:</strong> Every metric series is mapped to a 64-bit integer ID (<code>TSID</code>). Internal storage and caching operate purely on integers, bypassing expensive string comparisons during write surges.</li>
+<li><strong>Zstandard (ZSTD) Compression:</strong> VictoriaMetrics compresses metrics down to <strong>0.4 to 1.5 bytes per datapoint</strong> (compared to 2–3 bytes in Prometheus). That’s an immediate <strong>70%–80% reduction in disk storage costs</strong>.</li>
+</ol>
+<h2 id="section-4-promql-and-metricsql">PromQL and MetricsQL</h2>
+<p>VictoriaMetrics is 100% compatible with standard PromQL. You can point Grafana directly to it, and every dashboard works out of the box.</p>
+<p>But it also introduces <strong>MetricsQL</strong>, which fixes historical PromQL headaches:</p>
+<pre><code class="language-promql"># Standard PromQL subquery (Slow, heavy, cumbersome syntax)
+histogram_quantile(0.95, sum(rate(http_duration_seconds_bucket[5m])) by (le))[1d:1h]
+
+# Clean MetricsQL (Smooth, fast windowed aggregation)
+histogram_quantile(0.95, sum(rate(http_duration_seconds_bucket[1d])) by (le))
+</code></pre>
+<p>MetricsQL also adds powerful helper functions like <code>running_sum()</code>, <code>integrate()</code>, and smooth <code>rate()</code> windowing that doesn't drop spikes at step boundaries.</p>
+<h2 id="section-5-running-a-local-victoriametrics-instance">Running a local VictoriaMetrics instance</h2>
+<p>You don't need a 20-node Kubernetes cluster to try it. You can run VictoriaMetrics locally with Docker Compose:</p>
+<pre><code class="language-yaml">version: '3.8'
+
+services:
+  # The Database Engine (Single-Node)
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.95.1
+    ports:
+      - "8428:8428"
+    volumes:
+      - vmdata:/victoria-metrics-data
+
+  # The Lightweight Scraper
+  vmagent:
+    image: victoriametrics/vmagent:v1.95.1
+    ports:
+      - "8429:8429"
+    volumes:
+      - ./vmagent.yml:/etc/vmagent.yml
+      - vmbuffer:/vmagent-buffer
+    command:
+      - "-promscrape.config=/etc/vmagent.yml"
+      - "-remoteWrite.url=http://victoriametrics:8428/api/v1/write"
+      - "-remoteWrite.tmpDataPath=/vmagent-buffer"
+
+volumes:
+  vmdata:
+  vmbuffer:
+</code></pre>
+<p>Spin it up:</p>
+<pre><code class="language-bash">docker compose up -d
+</code></pre>
+<p>Navigate to <code>http://localhost:8428/vmui</code> to enjoy the fast built-in Web UI!</p>
+<h2 id="section-6-metrics-operations-checklist">Metrics operations checklist</h2>
+<ol>
+<li><strong>Always configure <code>-remoteWrite.tmpDataPath</code> on <code>vmagent</code>:</strong> Never run without a local disk buffer. It’s your insurance policy against network partitions.</li>
+<li><strong>Enable Deduplication for HA Pairs:</strong> If you run redundant scrapers for high availability, pass <code>-dedup.minScrapeInterval=30s</code> to prevent duplicate metric storage.</li>
+<li><strong>Lock <code>-memory.allowedPercent=60</code>:</strong> Leave breathing room for the operating system page cache to maximize disk read performance.</li>
+<li><strong>Use <code>vmbackup</code> for Disaster Recovery:</strong> Don't rely on raw disk snapshots. <code>vmbackup</code> generates consistent point-in-time backups to AWS S3 without stopping the database.</li>
+</ol>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>Observability shouldn't require a dedicated team of five engineers just to keep the monitoring database from running out of RAM.</p>
+<p>When you switch to VictoriaMetrics:</p>
+<ul>
+<li>Your memory footprint drops by up to <strong>80%</strong>.</li>
+<li>Your storage bill shrinks by up to <strong>75%</strong>.</li>
+<li>Your scrapers survive network drops with zero data loss.</li>
+<li>Your Prometheus dashboards just work—only faster.</li>
+</ul>
+<p><em>What’s the worst Prometheus OOM incident you’ve had to debug? Are you running VictoriaMetrics single-node or cluster? Let’s chat in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

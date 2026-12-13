@@ -1,14 +1,14 @@
-# Stop Building "Snowflake" Jenkins Servers: The Engineer’s Guide to Modern CI/CD
+# Modern Jenkins: Shared Libraries, Ephemeral Agents, and Configuration as Code
 
-### How Jenkins Configuration as Code (JCasC), ephemeral Kubernetes build pods, and Shared Libraries transform legacy CI chaos into a modern, push-button platform.
+*Build repeatable CI with versioned controller configuration, reusable pipelines, and Kubernetes build agents.*
 
----
+![Jenkins — A repeatable build platform. Versioned pipeline → Jenkins controller → Ephemeral build pod.](assets/jenkins-medium-article/cover.png)
 
-Every engineering organization has one:
+A common CI maintenance problem is the manually configured Jenkins controller.
 
 **The "Snowflake" Jenkins Server.**
 
-It’s that lonely EC2 instance running in the corner of your cloud account. It was set up in 2018 by an engineer who left the company four years ago. 
+It’s that lonely EC2 instance running in the corner of your cloud account. It was set up in 2018 by an engineer who left the company four years ago.
 
 It has 147 plugins installed through manual Web UI clicking. Nobody dares to restart it. Nobody dares to upgrade a plugin because the last time someone clicked "Update," five critical production pipelines broke instantly.
 
@@ -26,39 +26,27 @@ When paired with **Configuration as Code (JCasC)**, **ephemeral Kubernetes agent
 
 Here is the clean mental model to modernize your Jenkins platform.
 
----
+## Controller and ephemeral agents
 
-## 1. The Core Mental Model: The Airport Control Tower
-
-Why do legacy Jenkins controllers crash so often? 
+Why do legacy Jenkins controllers crash so often?
 
 Because teams treat the controller like a cargo plane, loading it up with heavy compiler jobs, Docker daemons, and unit test suites.
 
 **The Jenkins Controller is an Airport Control Tower. It coordinates traffic; it does NOT carry passengers.**
 
-```
-+-------------------------------------------------------------------------+
-|                  THE MODERN JENKINS CLOUD ARCHITECTURE                  |
-+-------------------------------------------------------------------------+
-  [ Control Tower ]                         [ Dynamic Runway ]
-  Jenkins Controller   ==== Spawns on ====> Kubernetes Cluster
-  (Zero Builds!        ==== Demand ====>   (Ephemeral Build Pods)
-   Control Plane Only)                       |
-                                             +-- Pod A: Runs Maven & Dies
-                                             +-- Pod B: Runs Node & Dies
-                                             +-- Pod C: Runs Go & Dies
-```
+![The modern Jenkins cloud architecture](assets/jenkins-medium-article/illustration-01.png)
+
+*Figure 1. The modern Jenkins cloud architecture.*
 
 ### The #1 SRE Rule of Jenkins
+
 > **Set the Controller's "# of executors" to ZERO.**
 
 The controller should only schedule jobs, manage credentials, and render UI dashboards. All compilation, containerization, and testing must happen inside **ephemeral Kubernetes pods** that spin up in 5 seconds and are destroyed the instant the build finishes.
 
----
+## Jenkins Shared Libraries
 
-## 2. The Shared Library Superpower: Turn 350 Lines into 5 Lines
-
-The single biggest maintenance headache in enterprise CI/CD is **Jenkinsfile duplication**. 
+The single biggest maintenance headache in enterprise CI/CD is **Jenkinsfile duplication**.
 
 If 100 repositories each have a 350-line pipeline, changing a security scanner requires opening 100 Pull Requests.
 
@@ -78,28 +66,17 @@ standardMicroservicePipeline {
 }
 ```
 
-That’s it. **Five lines.** 
+That’s it. **Five lines.**
 
 The developer specifies *what* they are building. The platform team's shared library governs *how* it gets built, tested, scanned, and deployed.
 
-```
- [ App Repo (5-Line Jenkinsfile) ]
-               |
-               v
- [ Central Shared Library (Git) ]
-               |
-               +--> Runs Trivy Security Scan
-               +--> Runs SonarQube Quality Gate
-               +--> Builds Container via Kaniko
-               +--> Deploys to Kubernetes via ArgoCD
-               +--> Sends Slack notification
-```
+![What the Application Developer Writes](assets/jenkins-medium-article/illustration-02.png)
+
+*Figure 2. What the Application Developer Writes.*
 
 If you need to update a security scanner tomorrow, you make **one commit** in your shared library repo, and every microservice in your company is instantly protected.
 
----
-
-## 3. Jenkins Configuration as Code (JCasC)
+## Jenkins Configuration as Code
 
 Why click through 85 web pages to configure Jenkins when you can declare the entire server in a single YAML file?
 
@@ -141,9 +118,7 @@ unclassified:
 
 If your Jenkins controller VM crashes or gets deleted, you spin up a brand-new container, point it to `jenkins.yaml`, and your entire CI/CD infrastructure is fully restored in **under 60 seconds**.
 
----
-
-## 4. Goodbye Docker-in-Docker: Safe Container Builds with Kaniko
+## Building images without Docker-in-Docker
 
 For years, engineers built Docker images inside Jenkins by mounting the host Docker socket (`/var/run/docker.sock`) or running privileged Docker-in-Docker (DinD).
 
@@ -164,9 +139,7 @@ container('kaniko') {
 
 Kaniko builds container images **inside standard user-space containers without requiring root privileges or a Docker daemon**. It’s secure, fast, and purpose-built for Kubernetes.
 
----
-
-## 5. The 4 SRE Commandments of Modern Jenkins
+## Jenkins operations checklist
 
 1. **Zero Executors on Controller:** Never run builds on the controller. Always delegate to ephemeral Kubernetes build pods.
 2. **Always set `timeout()` and `buildDiscarder()`:** Prevent zombie jobs from hanging indefinitely and clean up old build logs so disks don't fill up.
@@ -176,20 +149,18 @@ Kaniko builds container images **inside standard user-space containers without r
        buildDiscarder(logRotator(numToKeepStr: '30'))
    }
    ```
+
 3. **Use `@NonCPS` for Heavy Groovy Logic:** In Shared Libraries, mark pure algorithmic methods with `@NonCPS` to avoid pipeline serialization overhead and `NotSerializableException` errors.
 4. **Enforce Least-Privilege RBAC:** Enforce the Role-Based Authorization Strategy plugin; eliminate anonymous or shared user accounts.
 
----
-
-## Summary: The Modern Renaissance
+## Key takeaways
 
 Jenkins doesn't have to be a fragile snowflake.
 
 When you treat your CI/CD platform with the same software engineering standards as your applications:
+
 * Controllers become **stateless and disposable**.
 * Build environments become **ephemeral and reproducible**.
 * Microservice pipelines collapse from hundreds of messy lines into clean, governed, single-line calls.
-
----
 
 *What’s the craziest legacy Jenkins setup you’ve ever had to modernize? Are you running Jenkins on Kubernetes today? Let me know in the comments!*

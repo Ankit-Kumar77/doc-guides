@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VictoriaMetrics and vmagent Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../VICTORIAMETRICS_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">VictoriaMetrics and vmagent Enterprise Guide</h1>
+    
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-executive-overview">1. Executive Overview</a></li><li><a href="#section-3-2-time-series-tsdb-fundamentals">2. Time-Series TSDB Fundamentals</a></li><li><a href="#section-4-3-architecture-single-node-vs-cluster">3. Architecture: Single-Node vs. Cluster</a></li><li><a href="#section-5-4-vmagent-the-universal-scraper-forwarder">4. vmagent: The Universal Scraper &amp; Forwarder</a></li><li><a href="#section-6-5-data-ingestion-protocols-interoperability">5. Data Ingestion Protocols &amp; Interoperability</a></li><li><a href="#section-7-6-metricsql-vs-standard-promql">6. MetricsQL vs. Standard PromQL</a></li><li><a href="#section-8-7-vmalert-alerting-recording-rules">7. vmalert: Alerting &amp; Recording Rules</a></li><li><a href="#section-9-8-high-cardinality-indexing-engine">8. High-Cardinality Indexing Engine</a></li><li><a href="#section-10-9-complete-production-cluster-vmagent-manifests">9. Complete Production Cluster &amp; vmagent Manifests</a></li><li><a href="#section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</a></li><li><a href="#section-12-11-deduplication-downsampling">11. Deduplication &amp; Downsampling</a></li><li><a href="#section-13-12-storage-compaction-zstd-compression">12. Storage Compaction &amp; ZSTD Compression</a></li><li><a href="#section-14-13-multi-tenancy-vmauth-security">13. Multi-Tenancy &amp; vmauth Security</a></li><li><a href="#section-15-14-prometheus-migration-backfilling-with-vmctl">14. Prometheus Migration &amp; Backfilling with vmctl</a></li><li><a href="#section-16-15-kubernetes-integration-victoriametrics-operator">15. Kubernetes Integration: VictoriaMetrics Operator</a></li><li><a href="#section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</a></li><li><a href="#section-18-17-high-throughput-sizing-benchmarks">17. High Throughput &amp; Sizing Benchmarks</a></li><li><a href="#section-19-18-architectural-comparison-vm-vs-thanos-vs-cortex-mimir">18. Architectural Comparison: VM vs. Thanos vs. Cortex/Mimir</a></li><li><a href="#section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</a></li><li><a href="#section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</a></li></ol></details>
+    <article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform Engineers, SREs, Monitoring Engineers, Infrastructure Architects</li>
+<li><strong>Target Engine</strong> — VictoriaMetrics v1.95+ / vmagent v1.95+ (Cluster &amp; Single-Node)</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / Metric Systems</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>VictoriaMetrics is an ultra-high-performance, cost-effective, and scalable open-source Time Series Database (TSDB) and monitoring solution. Built as a drop-in replacement for Prometheus, it provides 10x higher compression (ZSTD), sub-second query latency on multi-billion datapoint datasets, and horizontal scalability via clustered components (<code>vmstorage</code>, <code>vminsert</code>, <code>vmselect</code>), decoupled ingestion forwarders (<code>vmagent</code>), and dedicated alerting engines (<code>vmalert</code>).</p>
+<h2 id="section-2-1-executive-overview">1. Executive Overview</h2>
+<h3>The Prometheus Scalability Bottleneck</h3>
+<p>Prometheus revolutionized cloud-native monitoring, but at enterprise scale (millions of metrics/second and multi-year retention), standard vanilla Prometheus clusters collapse under specific structural limits:</p>
+<ol>
+<li><strong>The RAM OOM Spiral:</strong> Prometheus stores the active chunk index in memory. When a microservice deployment triggers a "high cardinality explosion" (millions of new dynamic label combinations), Prometheus consumes all available node RAM and crashes (<code>OOMKilled</code>).</li>
+<li><strong>Slow Startup Compaction:</strong> A crashed Prometheus instance must replay hours of Write-Ahead Logs (WAL) upon reboot, taking 30–60 minutes to recover while metric gaps accumulate.</li>
+<li><strong>Complex Clustering Workarounds:</strong> Scaling Prometheus horizontally requires bolting on complex sidecars, object storage query federations, and compaction daemons (e.g., Thanos, Cortex), dramatically increasing operational failure domains.</li>
+</ol>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/victoriametrics-enterprise-guide/diagram-01.png"><img alt="The Prometheus Scalability Bottleneck (flow diagram). Shows The Prometheus Scaling Wall; Prometheus Node; OOM Crash on High Cardinality; 45-Min Recovery Restart." loading="lazy" src="../../assets/victoriametrics-enterprise-guide/diagram-01.png"/></a><figcaption><p data-caption="">Figure 1. The Prometheus Scalability Bottleneck (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/victoriametrics-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The Prometheus Scalability Bottleneck (flow diagram). Shows The Prometheus Scaling Wall; Prometheus Node; OOM Crash on High Cardinality; 45-Min Recovery Restart.</p></details></div></figcaption></figure>
+
+<h3>Core Problems Solved by VictoriaMetrics</h3>
+<ul>
+<li><strong>Extreme Memory Efficiency:</strong> Uses up to <strong>10x less RAM</strong> than Prometheus for identical metric volumes.</li>
+<li><strong>Superior ZSTD Compression:</strong> Requires only <strong>0.4 to 1.5 bytes per datapoint</strong> (compared to 2–3 bytes in Prometheus), cutting disk storage requirements by up to 80%.</li>
+<li><strong>Edge Buffering via <code>vmagent</code>:</strong> If the central database is unreachable or under maintenance, <code>vmagent</code> buffers metrics to a local disk queue and streams them automatically upon reconnection with zero data loss.</li>
+<li><strong>Native Multi-Tenancy:</strong> Supports thousands of isolated tenants (<code>accountID:projectID</code>) out of the box.</li>
+</ul>
+<h2 id="section-3-2-time-series-tsdb-fundamentals">2. Time-Series TSDB Fundamentals</h2>
+<p>A time-series datapoint consists of an exact metric name, a set of key-value label dimensions, a Unix timestamp, and a 64-bit floating-point value:</p>
+<p>Example data point: <code>http_requests_total{method="POST",status="500"}</code> has value <code>142.0</code> at timestamp <code>1700000000000</code> (Unix milliseconds).</p>
+<h3>High Cardinality Explained</h3>
+<p><strong>Cardinality</strong> is the total number of unique time-series generated by label combinations:</p>
+<p>The product of the number of distinct values for each label gives the maximum possible number of label combinations.</p>
+<p>If a developer mistakenly attaches <code>user_id</code> (1,000,000 users) or <code>order_uuid</code> (10,000,000 orders) to a metric label, cardinality explodes exponentially. Traditional TSDBs run out of RAM trying to maintain inverted string indexes in memory. VictoriaMetrics handles this by streaming time-series index generation to disk using LSM-tree-like architectures.</p>
+<h2 id="section-4-3-architecture-single-node-vs-cluster">3. Architecture: Single-Node vs. Cluster</h2>
+<p>VictoriaMetrics ships in two operational formats depending on ingestion throughput:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>DIMENSION</th>
+<th>VICTORIAMETRICS SINGLE-NODE</th>
+<th>VICTORIAMETRICS CLUSTER</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Architecture</td>
+<td>Single standalone binary (<code>victoria-metrics</code>) containing ingestion, storage, query</td>
+<td>Decoupled microservices (<code>vminsert</code>, <code>vmstorage</code>, <code>vmselect</code>)</td>
+</tr>
+<tr>
+<td>Ingestion Ceiling</td>
+<td>Up to <strong>1,000,000 metrics/second</strong></td>
+<td><strong>Tens of millions of metrics/second</strong></td>
+</tr>
+<tr>
+<td>Operational Burden</td>
+<td>Zero external dependencies; single disk</td>
+<td>Requires Kubernetes / network setup</td>
+</tr>
+<tr>
+<td>Scaling Model</td>
+<td>Vertical (Scale CPU, RAM, Disk)</td>
+<td>Independent horizontal scaling per layer</td>
+</tr>
+<tr>
+<td>Multi-Tenancy</td>
+<td>Single tenant default</td>
+<td>Built-in multi-tenant URL routing</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Clustered Microservice Architecture</h3>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/victoriametrics-enterprise-guide/diagram-02.png"><img alt="Clustered Microservice Architecture (flow diagram). Shows Edge Ingestion Tier; vmagent (Region US-East); vmagent (Region EU-West); Native Prometheus RemoteWrite." loading="lazy" src="../../assets/victoriametrics-enterprise-guide/diagram-02.png"/></a><figcaption><p data-caption="">Figure 2. Clustered Microservice Architecture (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/victoriametrics-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Clustered Microservice Architecture (flow diagram). Shows Edge Ingestion Tier; vmagent (Region US-East); vmagent (Region EU-West); Native Prometheus RemoteWrite.</p></details></div></figcaption></figure>
+
+<ul>
+<li><strong><code>vminsert</code> (Stateless):</strong> Receives ingested metrics, determines target <code>vmstorage</code> nodes using consistent hashing, and streams data concurrently.</li>
+<li><strong><code>vmstorage</code> (Stateful):</strong> Persists time-series metadata in <code>indexdb</code> and raw metric values in <code>data/small</code> and <code>data/big</code> partitions with ZSTD compression.</li>
+<li><strong><code>vmselect</code> (Stateless):</strong> Computes PromQL/MetricsQL queries across all <code>vmstorage</code> nodes, aggregates partial responses, and streams results to Grafana.</li>
+</ul>
+<h2 id="section-5-4-vmagent-the-universal-scraper-forwarder">4. vmagent: The Universal Scraper &amp; Forwarder</h2>
+<p><code>vmagent</code> is a tiny, high-performance scraper designed to replace the heavyweight Prometheus server in edge networks, Kubernetes clusters, and IoT devices.</p>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/victoriametrics-enterprise-guide/diagram-03.png"><img alt="vmagent The Universal Scraper &amp; Forwarder (flow diagram). Shows K8s Pods / Nodes / Endpoints; vmagent; vmagent Core Architecture; 1. Relabeling Engine\n(drop, keep, replace labels)." loading="lazy" src="../../assets/victoriametrics-enterprise-guide/diagram-03.png"/></a><figcaption><p data-caption="">Figure 3. vmagent The Universal Scraper &amp; Forwarder (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/victoriametrics-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>vmagent The Universal Scraper &amp; Forwarder (flow diagram). Shows K8s Pods / Nodes / Endpoints; vmagent; vmagent Core Architecture; 1. Relabeling Engine\n(drop, keep, replace labels).</p></details></div></figcaption></figure>
+
+<h3>Why SREs Run <code>vmagent</code> Over Prometheus Agents</h3>
+<ol>
+<li><strong>Tiny Memory Footprint:</strong> Consumes 4x–10x less RAM and CPU than a standard Prometheus instance.</li>
+<li><strong>Persistent Disk-Backed Spooling:</strong> If network connectivity drops or the destination cluster is down, <code>vmagent</code> automatically buffers metrics to local disk (configurable via <code>-remoteWrite.tmpDataPath</code>). Once the connection restores, it seamlessly drains the queue.</li>
+<li><strong>Advanced Dynamic Relabeling:</strong> Can drop high-cardinality debugging metrics before transmission, saving network bandwidth and downstream storage.</li>
+</ol>
+<h2 id="section-6-5-data-ingestion-protocols-interoperability">5. Data Ingestion Protocols &amp; Interoperability</h2>
+<p>VictoriaMetrics is natively multilingual. You do not need bridge adapters:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>PROTOCOL</th>
+<th>ENDPOINT PATH</th>
+<th>USE CASE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Prometheus RW</strong></td>
+<td><code>/api/v1/write</code></td>
+<td>Standard Kubernetes, Prometheus, vmagent</td>
+</tr>
+<tr>
+<td><strong>OpenTelemetry</strong></td>
+<td><code>/opentelemetry/api/v1/push</code></td>
+<td>Direct OTLP/HTTP metric streaming</td>
+</tr>
+<tr>
+<td><strong>InfluxDB</strong></td>
+<td><code>/write</code></td>
+<td>Drop-in replacement for InfluxDB line proto</td>
+</tr>
+<tr>
+<td><strong>Graphite</strong></td>
+<td><code>/graphite/metrics</code></td>
+<td>Legacy enterprise infrastructure</td>
+</tr>
+<tr>
+<td><strong>JSON Line Stream</strong></td>
+<td><code>/api/v1/import</code></td>
+<td>Custom telemetry, bulk ETL data imports</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-7-6-metricsql-vs-standard-promql">6. MetricsQL vs. Standard PromQL</h2>
+<p>VictoriaMetrics fully supports standard PromQL, but enhances it with <strong>MetricsQL</strong>, eliminating common PromQL mathematical pitfalls:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>FEATURE</th>
+<th>STANDARD PROMQL</th>
+<th>VICTORIAMETRICS METRICSQL</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Subqueries</td>
+<td>Cumbersome syntax <code>[1h:5m]</code></td>
+<td>Clean, composable syntax</td>
+</tr>
+<tr>
+<td>Rate Calculation</td>
+<td>Drops spikes at range boundaries</td>
+<td>Smooth windowing with <code>rate()</code></td>
+</tr>
+<tr>
+<td>String Filters</td>
+<td>Regex only</td>
+<td>Substring matching <code>label:="exact"</code></td>
+</tr>
+<tr>
+<td>Math across Ranges</td>
+<td>Limited rollup functions</td>
+<td><code>range_median</code>, <code>range_quantile</code>, <code>integrate</code>, <code>running_sum</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3>MetricsQL Productivity Examples</h3>
+<pre><code class="language-promql"># 1. Calculate P95 latency over 30 days without subquery overhead
+histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[30d])) by (le))
+
+# 2. Windowed running sum of network traffic
+running_sum(rate(node_network_receive_bytes_total[5m]))
+
+# 3. Clean string equality filter (faster than regex)
+http_requests_total{handler:="/api/v1/checkout"}
+</code></pre>
+<h2 id="section-8-7-vmalert-alerting-recording-rules">7. vmalert: Alerting &amp; Recording Rules</h2>
+<p><code>vmalert</code> evaluates PromQL/MetricsQL rules against VictoriaMetrics and dispatches firing alerts to standard <strong>Prometheus Alertmanager</strong>:</p>
+<figure data-file="diagram-04.png" data-marker="FIGURE 4 PNG"><a href="../../assets/victoriametrics-enterprise-guide/diagram-04.png"><img alt="vmalert Alerting &amp; Recording Rules (flow diagram). Shows Alerting &amp; Recording Rules (.yaml); vmalert Daemon; vmselect / VictoriaMetrics; Prometheus Alertmanager." loading="lazy" src="../../assets/victoriametrics-enterprise-guide/diagram-04.png"/></a><figcaption><p data-caption="">Figure 4. vmalert Alerting &amp; Recording Rules (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/victoriametrics-enterprise-guide/diagram-04.png">Download diagram-04.png</a><details><summary>Alt text</summary><p>vmalert Alerting &amp; Recording Rules (flow diagram). Shows Alerting &amp; Recording Rules (.yaml); vmalert Daemon; vmselect / VictoriaMetrics; Prometheus Alertmanager.</p></details></div></figcaption></figure>
+
+<h3>Production Alert Rule Definition</h3>
+<pre><code class="language-yaml"># rules/production_alerts.yml
+groups:
+  - name: InfrastructureAlerts
+    rules:
+      - alert: HostDiskFillingFast
+        expr: predict_linear(node_filesystem_free_bytes[1h], 8 * 3600) &lt; 0
+        for: 15m
+        labels:
+          severity: critical
+          tier: platform
+        annotations:
+          summary: "Host {{ $labels.instance }} disk predicted to fill in &lt; 8 hours."
+</code></pre>
+<h2 id="section-9-8-high-cardinality-indexing-engine">8. High-Cardinality Indexing Engine</h2>
+<p>Why doesn't VictoriaMetrics OOM on 100M active time-series?</p>
+<figure data-file="diagram-05.png" data-marker="FIGURE 5 PNG"><a href="../../assets/victoriametrics-enterprise-guide/diagram-05.png"><img alt="High-Cardinality Indexing Engine (flow diagram). Shows Live Ingestion Stream; New Datapoint with 50 Labels; VictoriaMetrics Storage Engine; 1. Per-Day Bloom Filter\n(Checks if series already exists in &lt; 1 microsecond)." loading="lazy" src="../../assets/victoriametrics-enterprise-guide/diagram-05.png"/></a><figcaption><p data-caption="">Figure 5. High-Cardinality Indexing Engine (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/victoriametrics-enterprise-guide/diagram-05.png">Download diagram-05.png</a><details><summary>Alt text</summary><p>High-Cardinality Indexing Engine (flow diagram). Shows Live Ingestion Stream; New Datapoint with 50 Labels; VictoriaMetrics Storage Engine; 1. Per-Day Bloom Filter\n(Checks if series already exists in &lt; 1 microsecond).</p></details></div></figcaption></figure>
+
+<ol>
+<li><strong>Daily Inverted Indexes:</strong> Indexes are partitioned by day. Searching recent metrics only queries the current day's index, preventing index bloat.</li>
+<li><strong>TSID Generation:</strong> Every unique time-series is assigned a deterministic 64-bit internal ID (<code>TSID</code>). Values are stored purely by <code>TSID + Timestamp + Float64</code>, bypassing expensive string lookups during writes.</li>
+<li><strong>MergeTree Architecture:</strong> Background worker threads continuously merge small parts into larger compressed blocks on disk, mimicking ClickHouse/LSM principles.</li>
+</ol>
+<h2 id="section-10-9-complete-production-cluster-vmagent-manifests">9. Complete Production Cluster &amp; vmagent Manifests</h2>
+<p>Below is a production-grade Kubernetes manifest using raw Deployments/StatefulSets demonstrating how to run clustered VictoriaMetrics with <code>vmagent</code>.</p>
+<pre><code class="language-yaml"># 1. State-Preserving Storage Tier (vmstorage)
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vmstorage
+  namespace: monitoring
+spec:
+  serviceName: vmstorage-headless
+  replicas: 2
+  selector:
+    matchLabels:
+      app: vmstorage
+  template:
+    metadata:
+      labels:
+        app: vmstorage
+    spec:
+      containers:
+        - name: vmstorage
+          image: victoriametrics/vmstorage:v1.95.1-cluster
+          args:
+            - "-storageDataPath=/vmstorage-data"
+            - "-retentionPeriod=12m"
+            - "-memory.allowedPercent=60"
+          ports:
+            - name: vminsert-port
+              containerPort: 8400
+            - name: vmselect-port
+              containerPort: 8401
+          volumeMounts:
+            - name: storage
+              mountPath: /vmstorage-data
+  volumeClaimTemplates:
+    - metadata:
+        name: storage
+      spec:
+        accessModes: [ "ReadWriteOnce" ]
+        resources:
+          requests:
+            storage: 250Gi
+---
+# 2. Ingestion Routing Tier (vminsert)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vminsert
+  namespace: monitoring
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: vminsert
+  template:
+    metadata:
+      labels:
+        app: vminsert
+    spec:
+      containers:
+        - name: vminsert
+          image: victoriametrics/vminsert:v1.95.1-cluster
+          args:
+            - "-storageNode=vmstorage-0.vmstorage-headless:8400"
+            - "-storageNode=vmstorage-1.vmstorage-headless:8400"
+            - "-replicationFactor=2"
+          ports:
+            - name: http
+              containerPort: 8480
+---
+# 3. Query Tier (vmselect)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vmselect
+  namespace: monitoring
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: vmselect
+  template:
+    metadata:
+      labels:
+        app: vmselect
+    spec:
+      containers:
+        - name: vmselect
+          image: victoriametrics/vmselect:v1.95.1-cluster
+          args:
+            - "-storageNode=vmstorage-0.vmstorage-headless:8401"
+            - "-storageNode=vmstorage-1.vmstorage-headless:8401"
+            - "-dedup.minScrapeInterval=30s"
+          ports:
+            - name: http
+              containerPort: 8481
+</code></pre>
+<h2 id="section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</h2>
+<p>Test <code>vmagent</code> local buffering and network resilience using Docker Compose.</p>
+<h3>Step 1: Docker Compose Lab (<code>docker-compose.yml</code>)</h3>
+<pre><code class="language-yaml">version: '3.8'
+
+services:
+  # VictoriaMetrics Single-Node Server
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.95.1
+    ports:
+      - "8428:8428"
+    volumes:
+      - vmdata:/victoria-metrics-data
+
+  # vmagent Edge Scraper
+  vmagent:
+    image: victoriametrics/vmagent:v1.95.1
+    ports:
+      - "8429:8429"
+    volumes:
+      - ./vmagent.yml:/etc/vmagent.yml
+      - vmagent-buffer:/vmagent-remotewrite-data
+    command:
+      - "-promscrape.config=/etc/vmagent.yml"
+      - "-remoteWrite.url=http://victoriametrics:8428/api/v1/write"
+      - "-remoteWrite.tmpDataPath=/vmagent-remotewrite-data"
+
+volumes:
+  vmdata:
+  vmagent-buffer:
+</code></pre>
+<h3>Step 2: Configure Scrape Targets (<code>vmagent.yml</code>)</h3>
+<pre><code class="language-yaml">global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: 'vmagent-internal'
+    static_configs:
+      - targets: ['localhost:8429']
+
+  - job_name: 'victoriametrics-internal'
+    static_configs:
+      - targets: ['victoriametrics:8428']
+</code></pre>
+<h3>Step 3: Run Lab and Simulate Network Outage</h3>
+<pre><code class="language-bash"># 1. Launch environment
+docker compose up -d
+
+# 2. Verify metrics are arriving in VictoriaMetrics UI
+# Open browser to http://localhost:8428/vmui and execute:
+# up
+
+# 3. Simulate Network Outage: STOP the central database
+docker compose stop victoriametrics
+
+# 4. Observe vmagent logs (It automatically switches to disk queue buffering!)
+docker compose logs -f vmagent
+# Logs indicate: "remote storage is unreachable; buffering data to /vmagent-remotewrite-data"
+
+# 5. Bring database back online after 2 minutes
+docker compose start victoriametrics
+
+# 6. Verify vmagent drains the disk queue with ZERO metric gaps!
+</code></pre>
+<h3>Step 4: Cleanup</h3>
+<pre><code class="language-bash">docker compose down -v
+</code></pre>
+<h2 id="section-12-11-deduplication-downsampling">11. Deduplication &amp; Downsampling</h2>
+<p>When running redundant <code>vmagent</code> pairs scraping identical targets for High Availability, identical datapoints arrive at the database.</p>
+<p>Enable automatic deduplication on <code>vmselect</code> or <code>vmstorage</code>:</p>
+<pre><code class="language-bash">-dedup.minScrapeInterval=30s
+</code></pre>
+<p><em>If two datapoints for the same time-series have timestamps within 30 seconds of each other, VictoriaMetrics keeps only one, eliminating storage duplication.</em></p>
+<h2 id="section-13-12-storage-compaction-zstd-compression">12. Storage Compaction &amp; ZSTD Compression</h2>
+<p>VictoriaMetrics achieves up to <strong>0.4 bytes/datapoint</strong> through multi-stage encoding:</p>
+<ul>
+<li><strong>Timestamps:</strong> Encoded using Double-Delta compression (captures regular intervals in just a few bits).</li>
+<li><strong>Float64 Values:</strong> Encoded using XOR floating-point compression (similar to Gorilla TSDB).</li>
+<li><strong>Block Level:</strong> Entire data parts are compressed using Facebook's high-speed <strong>Zstandard (ZSTD)</strong> algorithm.</li>
+</ul>
+<h2 id="section-14-13-multi-tenancy-vmauth-security">13. Multi-Tenancy &amp; vmauth Security</h2>
+<p>Clustered VictoriaMetrics provides native multi-tenancy encoded directly into URL paths:</p>
+<pre><code>http://vminsert:8480/insert/&lt;accountID&gt;/prometheus/api/v1/write
+http://vmselect:8481/select/&lt;accountID&gt;/prometheus/api/v1/query
+</code></pre>
+<ul>
+<li>Data for <code>accountID: 10</code> is strictly isolated from <code>accountID: 20</code> at the storage engine level.</li>
+<li>Deploy <strong><code>vmauth</code></strong> as an authentication reverse-proxy to validate JWT/BasicAuth tokens and route requests to the correct tenant ID automatically.</li>
+</ul>
+<h2 id="section-15-14-prometheus-migration-backfilling-with-vmctl">14. Prometheus Migration &amp; Backfilling with <code>vmctl</code></h2>
+<p>Migrating decades of historical Prometheus data to VictoriaMetrics requires zero downtime:</p>
+<pre><code class="language-bash"># Migrate 2 years of historical Prometheus TSDB data directly into VictoriaMetrics
+vmctl prometheus \
+  --prom-data-path=/var/lib/prometheus/metrics2/ \
+  --vm-addr=http://victoriametrics:8428
+</code></pre>
+<h2 id="section-16-15-kubernetes-integration-victoriametrics-operator">15. Kubernetes Integration: VictoriaMetrics Operator</h2>
+<p>The <strong>VictoriaMetrics Operator</strong> provides Kubernetes Custom Resource Definitions (CRDs) that are 100% compatible with Prometheus Operator manifests (<code>ServiceMonitor</code>, <code>PodMonitor</code>):</p>
+<figure data-file="diagram-06.png" data-marker="FIGURE 6 PNG"><a href="../../assets/victoriametrics-enterprise-guide/diagram-06.png"><img alt="Kubernetes Integration VictoriaMetrics Operator (flow diagram). Shows ServiceMonitor / PodMonitor CRD; VictoriaMetrics Operator; Dynamically Generates vmagent Scrape Configurations; Running vmagent Fleet." loading="lazy" src="../../assets/victoriametrics-enterprise-guide/diagram-06.png"/></a><figcaption><p data-caption="">Figure 6. Kubernetes Integration VictoriaMetrics Operator (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/victoriametrics-enterprise-guide/diagram-06.png">Download diagram-06.png</a><details><summary>Alt text</summary><p>Kubernetes Integration VictoriaMetrics Operator (flow diagram). Shows ServiceMonitor / PodMonitor CRD; VictoriaMetrics Operator; Dynamically Generates vmagent Scrape Configurations; Running vmagent Fleet.</p></details></div></figcaption></figure>
+
+<h2 id="section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</h2>
+<figure data-file="diagram-07.png" data-marker="FIGURE 7 PNG"><a href="../../assets/victoriametrics-enterprise-guide/diagram-07.png"><img alt="Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Metric System Alert; Fix: Increase -search.maxMemoryPerQuery, check for unbound regex; Fix: Lower -retentionPeriod, expand PVC volume; Fix: Check network connectivity to vminsert or scale vminsert replicas." loading="lazy" src="../../assets/victoriametrics-enterprise-guide/diagram-07.png"/></a><figcaption><p data-caption="">Figure 7. Troubleshooting &amp; Incident Response Runbook (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/victoriametrics-enterprise-guide/diagram-07.png">Download diagram-07.png</a><details><summary>Alt text</summary><p>Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Metric System Alert; Fix: Increase -search.maxMemoryPerQuery, check for unbound regex; Fix: Lower -retentionPeriod, expand PVC volume; Fix: Check network connectivity to vminsert or scale vminsert replicas.</p></details></div></figcaption></figure>
+
+<h3>Critical Health &amp; Diagnostic Queries</h3>
+<pre><code class="language-promql"># 1. Total ingestion rate across the entire cluster
+sum(rate(vm_rows_inserted_total[5m]))
+
+# 2. Number of active time-series in index
+sum(vm_cache_entries{type="indexdb/tsid"})
+
+# 3. vmagent persistent disk buffer usage
+vmagent_remotewrite_bytes_pending
+</code></pre>
+<h2 id="section-18-17-high-throughput-sizing-benchmarks">17. High Throughput &amp; Sizing Benchmarks</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Metric Ingestion Volume</th>
+<th style="text-align:left">Recommended Deployment</th>
+<th style="text-align:left">CPU / RAM Sizing</th>
+<th style="text-align:left">Storage (1 Month Retention)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>&lt; 100,000 / sec</strong></td>
+<td style="text-align:left">Single-Node</td>
+<td style="text-align:left">2 vCPU / 4 GB RAM</td>
+<td style="text-align:left">~150 GB SSD</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>1,000,000 / sec</strong></td>
+<td style="text-align:left">Clustered (2 storage nodes)</td>
+<td style="text-align:left">8 vCPU / 16 GB RAM</td>
+<td style="text-align:left">~1.5 TB SSD</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>10,000,000+ / sec</strong></td>
+<td style="text-align:left">Clustered (6+ storage nodes)</td>
+<td style="text-align:left">32 vCPU / 64 GB RAM</td>
+<td style="text-align:left">~15 TB NVMe</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-19-18-architectural-comparison-vm-vs-thanos-vs-cortex-mimir">18. Architectural Comparison: VM vs. Thanos vs. Cortex/Mimir</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>ATTRIBUTE</th>
+<th>VICTORIAMETRICS</th>
+<th>THANOS</th>
+<th>GRAFANA MIMIR</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Complexity</td>
+<td><strong>Low</strong> (Single or 3 binaries)</td>
+<td><strong>High</strong> (Sidecar, Store...)</td>
+<td><strong>High</strong> (Microservices)</td>
+</tr>
+<tr>
+<td>Memory Footprint</td>
+<td><strong>Lowest</strong> (~1GB per 1M series)</td>
+<td>Moderate</td>
+<td>High</td>
+</tr>
+<tr>
+<td>Disk Compression</td>
+<td><strong>Best</strong> (~0.4 - 1.2 bytes)</td>
+<td>Standard (~1.5 - 2 bytes)</td>
+<td>Standard (~1.5 bytes)</td>
+</tr>
+<tr>
+<td>PromQL Fidelity</td>
+<td>100% + MetricsQL extensions</td>
+<td>100% standard</td>
+<td>100% standard</td>
+</tr>
+<tr>
+<td>Buffering Agent</td>
+<td>Native <code>vmagent</code> disk queue</td>
+<td>None (Relies on Prom)</td>
+<td>Grafana Alloy/Agent</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Anti-Pattern</th>
+<th style="text-align:left">Operational Risk</th>
+<th style="text-align:left">Architectural Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>No Disk Queue on vmagent</strong></td>
+<td style="text-align:left">Network glitches cause immediate metric loss.</td>
+<td style="text-align:left">Always specify <code>-remoteWrite.tmpDataPath=/path/to/buffer</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Omitting Deduplication</strong></td>
+<td style="text-align:left">High-Availability scraping doubles storage and skews rate counts.</td>
+<td style="text-align:left">Enable <code>-dedup.minScrapeInterval=30s</code> on query/storage layers.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Unbounded Retention</strong></td>
+<td style="text-align:left">Silently fills storage disks, triggering read-only panics.</td>
+<td style="text-align:left">Explicitly configure <code>-retentionPeriod</code> (e.g., <code>6m</code>, <code>1y</code>).</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Running without S3 Backups</strong></td>
+<td style="text-align:left">Catastrophic node disk failure loses historical telemetry.</td>
+<td style="text-align:left">Schedule automated daily backups via <code>vmbackup</code> to S3/GCS.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</h2>
+<p>Before rolling VictoriaMetrics and <code>vmagent</code> into production:</p>
+<h3>1. Ingestion &amp; Edge Architecture</h3>
+<ul>
+<li>[ ] <code>vmagent</code> runs with <code>-remoteWrite.tmpDataPath</code> on a persistent volume with at least 20GB headroom.</li>
+<li>[ ] Multiple <code>vmagent</code> instances scrape in HA with <code>-dedup.minScrapeInterval</code> active on <code>vmselect</code>.</li>
+<li>[ ] Ingestion traffic distributes across at least 2 stateless <code>vminsert</code> replicas.</li>
+</ul>
+<h3>2. Storage &amp; Memory Sizing</h3>
+<ul>
+<li>[ ] <code>-memory.allowedPercent=60</code> is set on <code>vmstorage</code> to prevent kernel OOM killer panics.</li>
+<li>[ ] Retention period is explicitly locked (<code>-retentionPeriod</code>).</li>
+<li>[ ] Disks run on high-IOPS NVMe SSDs (formatted ext4 or xfs).</li>
+</ul>
+<h3>3. High Availability &amp; Disaster Recovery</h3>
+<ul>
+<li>[ ] Clustered <code>vmstorage</code> runs with <code>-replicationFactor=2</code> across separate physical availability zones.</li>
+<li>[ ] Daily snapshots are automated using <code>vmbackup</code> to off-site object storage (AWS S3 / GCS).</li>
+</ul>
+<h3>4. Alerting &amp; Governance</h3>
+<ul>
+<li>[ ] <code>vmalert</code> evaluates rules with alert thresholds tuned to MetricsQL standards.</li>
+<li>[ ] Health endpoints (<code>/health</code>) are wired to Kubernetes liveness and readiness probes.</li>
+</ul>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

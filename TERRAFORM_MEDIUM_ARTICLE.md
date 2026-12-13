@@ -1,14 +1,14 @@
-# Escaping ClickOps Hell: The Engineer’s Guide to Mastering Terraform & OpenTofu
+# Terraform and OpenTofu in Practice: Plans, State, and Resource Identity
 
-### How declarative Infrastructure as Code, remote state locking, and DAG dependency graphs turn terrifying cloud deployments into a calm, predictable science.
+*Understand how declarative configuration, dependency graphs, and remote state shape reliable infrastructure changes.*
 
----
+![Terraform and OpenTofu — The infrastructure change cycle. Configuration → Plan and review → Apply and record state.](assets/terraform-medium-article/cover.png)
 
 Picture this: It's 2:15 AM on a Saturday.
 
 A production incident is in full swing. Someone accidentally deleted a security group rule in the AWS Console, or maybe a subnet was modified during an emergency hotfix.
 
-You log into the cloud web console. There are 45 VPCs, 120 security groups, and hundreds of un-tagged EC2 instances. 
+You log into the cloud web console. There are 45 VPCs, 120 security groups, and hundreds of un-tagged EC2 instances.
 
 Who changed it? When was it changed? What did it look like before?
 
@@ -20,85 +20,54 @@ Enter **Terraform (and OpenTofu)**: the declarative superpower that allows you t
 
 Here is the straightforward mental model you need to master Terraform in modern engineering environments.
 
----
-
-## 1. The Core Mental Model: Blueprints vs. Construction
+## Declarative infrastructure as code
 
 If you remember only one concept, make it this:
 
 > **You are not writing a script that builds servers. You are writing an architectural blueprint that describes the final building.**
 
-```
-+-------------------------------------------------------------------------+
-|                  IMPERATIVE SCRIPTING vs. DECLARATIVE IaC               |
-+-------------------------------------------------------------------------+
-  Imperative (AWS CLI):  "Create VPC, wait 5s, create subnet, attach IGW..."
-                         (If run twice, it crashes or duplicates resources!)
+![Imperative scripting vs. declarative IaC](assets/terraform-medium-article/illustration-01.png)
 
-  Declarative (Terraform): "This VPC with CIDR 10.0.0.0/16 must exist."
-                           (If it exists, do nothing. If drifted, fix it!)
-```
+*Figure 1. Imperative scripting vs. declarative IaC.*
 
 When you run Terraform, it doesn’t blindly fire off API commands. It compares three realities:
+
 1. **Your Code:** What you declared in `.tf` files.
 2. **The State File:** What Terraform *thinks* exists based on the last run.
 3. **The Real World:** What actually exists right now in AWS, Azure, or GCP.
 
 Then, it computes the exact mathematical difference (the **Diff**) and only touches what needs to change.
 
----
-
-## 2. The Directed Acyclic Graph (DAG) Superpower
+## Resource dependencies and the graph
 
 How does Terraform know what order to build things in without you writing manual sleep commands?
 
 Behind the scenes, Terraform compiles your code into a **Directed Acyclic Graph (DAG)**:
 
-```
-      [ aws_vpc.main ]
-       /            \
-      v              v
- [ Subnet A ]    [ Subnet B ]
-      \              /
-       v            v
-  [ aws_internet_gateway ]
-```
+![Resource dependencies and the graph](assets/terraform-medium-article/illustration-02.png)
 
-Because Subnet A and Subnet B only depend on the VPC—not on each other—Terraform provisions them **in parallel across concurrent threads**. 
+*Figure 2. Resource dependencies and the graph.*
+
+Because Subnet A and Subnet B only depend on the VPC—not on each other—Terraform provisions them **in parallel across concurrent threads**.
 
 It automatically builds independent resources simultaneously and waits only when strict dependencies exist.
 
----
-
-## 3. The Holy State File: Why Git Is NOT Your Backend
+## Remote state and locking
 
 The most critical artifact in Terraform is `terraform.tfstate`. It maps your code names (`aws_vpc.main`) to real-world cloud IDs (`vpc-0a812fbc982`).
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Engineer as SRE / CI Runner
-    participant Dynamo as AWS DynamoDB (Lock)
-    participant S3 as Encrypted S3 Bucket (State)
-    participant Cloud as AWS Cloud APIs
+![Remote state and locking (sequence)](assets/terraform-medium-article/diagram-01.png)
 
-    Engineer->>Dynamo: Acquire State Lock
-    Dynamo-->>Engineer: Lock Granted (Blocks concurrent applies)
-    Engineer->>S3: Download current statefile
-    Engineer->>Cloud: Compare reality vs. code & apply changes
-    Engineer->>S3: Upload updated statefile
-    Engineer->>Dynamo: Release Lock
-```
+*Figure 3. Remote state and locking (sequence).*
 
-### The #1 SRE Rule: Never Commit State to Git!
+### Keeping state out of version control
+
 1. **Secrets Exposure:** State files contain plaintext sensitive attributes (database passwords, private keys, initial API tokens).
 2. **Race Conditions:** Git cannot provide distributed write-locking. If two engineers or CI pipelines run `terraform apply` simultaneously, your state file will be corrupted.
 
 **The Production Fix:** Always use a remote backend like **AWS S3 + DynamoDB**, Google Cloud Storage, or HCP Terraform with encryption and distributed locking enabled.
 
----
-
-## 4. The `count` Trap: Why You Should Prefer `for_each`
+## Stable resource addresses with for_each
 
 Here is a classic disaster waiting to happen for junior engineers:
 
@@ -115,6 +84,7 @@ resource "aws_subnet" "bad" {
 ```
 
 What happens if you delete `"subnet-b"` from the middle of the list?
+
 - Index `0` stays `subnet-a`.
 - Index `1` now becomes `subnet-c`!
 - Terraform will **destroy** `subnet-c` and recreate it to match the new index, causing a completely unnecessary outage!
@@ -134,9 +104,7 @@ resource "aws_subnet" "good" {
 ```
 Now, removing one subnet touches **only that specific subnet**. The rest of your infrastructure remains untouched.
 
----
-
-## 5. Anatomy of a Production Terraform Manifest
+## Anatomy of a multi-environment configuration
 
 Here is what clean, modern HCL2 looks like:
 
@@ -186,24 +154,19 @@ resource "aws_subnet" "public" {
 }
 ```
 
----
-
-## 6. The 4 SRE Commandments of Terraform
+## Infrastructure operations checklist
 
 1. **Always save and apply binary plans:** In CI/CD, run `terraform plan -out=tfplan` and then `terraform apply tfplan`. Never let `apply` calculate a new plan on the fly.
 2. **Commit `.terraform.lock.hcl`:** This file locks exact provider checksums across your entire team.
 3. **Use `prevent_destroy` on stateful resources:** Add `lifecycle { prevent_destroy = true }` to production databases and storage buckets.
 4. **Decompose your state files:** Don't put your VPC, Kubernetes cluster, and database into one giant 5,000-line state file. Split them into smaller, independent directories to reduce blast radius.
 
----
-
-## Summary: From Fear to Confidence
+## Key takeaways
 
 When you treat infrastructure as software:
+
 * Every change goes through a **Pull Request**.
 * Junior engineers can’t accidentally delete a database in a web console.
 * You can rebuild your entire cloud infrastructure in a brand-new region with a single command.
-
----
 
 *What was your biggest "aha!" moment when learning Terraform? Have you ever had to rescue a corrupted state file? Let me know in the comments!*

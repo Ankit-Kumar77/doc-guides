@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Modern Jenkins: Shared Libraries, Ephemeral Agents, and Configuration as Code</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../JENKINS_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Modern Jenkins: Shared Libraries, Ephemeral Agents, and Configuration as Code</h1>
+    <p class="lede" id="subtitle">Build repeatable CI with versioned controller configuration, reusable pipelines, and Kubernetes build agents.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-controller-and-ephemeral-agents">Controller and ephemeral agents</a></li><li><a href="#section-2-jenkins-shared-libraries">Jenkins Shared Libraries</a></li><li><a href="#section-3-jenkins-configuration-as-code">Jenkins Configuration as Code</a></li><li><a href="#section-4-building-images-without-docker-in-docker">Building images without Docker-in-Docker</a></li><li><a href="#section-5-jenkins-operations-checklist">Jenkins operations checklist</a></li><li><a href="#section-6-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/jenkins-medium-article/cover.png"><img alt="Jenkins — A repeatable build platform. Versioned pipeline → Jenkins controller → Ephemeral build pod." loading="lazy" src="../../assets/jenkins-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/jenkins-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>Jenkins — A repeatable build platform. Versioned pipeline → Jenkins controller → Ephemeral build pod.</p></details></div></figcaption></figure>
+<p>A common CI maintenance problem is the manually configured Jenkins controller.</p>
+<p><strong>The "Snowflake" Jenkins Server.</strong></p>
+<p>It’s that lonely EC2 instance running in the corner of your cloud account. It was set up in 2018 by an engineer who left the company four years ago.</p>
+<p>It has 147 plugins installed through manual Web UI clicking. Nobody dares to restart it. Nobody dares to upgrade a plugin because the last time someone clicked "Update," five critical production pipelines broke instantly.</p>
+<p>Worse yet, developers are running heavy builds directly on the controller, and every other week, the JVM runs out of heap memory and crashes:</p>
+<p>💥 <strong><code>java.lang.OutOfMemoryError: Java heap space</code></strong>.</p>
+<p>And across your 200 microservices, every repository has a copy-pasted, 350-line <code>Jenkinsfile</code> that nobody fully understands.</p>
+<p><strong>This is Jenkins done wrong.</strong></p>
+<p>Jenkins isn't outdated—<strong>unmanaged, snowflake Jenkins is outdated</strong>.</p>
+<p>When paired with <strong>Configuration as Code (JCasC)</strong>, <strong>ephemeral Kubernetes agents</strong>, and <strong>Jenkins Shared Libraries</strong>, Jenkins becomes an ultra-fast, cost-effective, and rock-solid enterprise CI/CD engine.</p>
+<p>Here is the clean mental model to modernize your Jenkins platform.</p>
+<h2 id="section-1-controller-and-ephemeral-agents">Controller and ephemeral agents</h2>
+<p>Why do legacy Jenkins controllers crash so often?</p>
+<p>Because teams treat the controller like a cargo plane, loading it up with heavy compiler jobs, Docker daemons, and unit test suites.</p>
+<p><strong>The Jenkins Controller is an Airport Control Tower. It coordinates traffic; it does NOT carry passengers.</strong></p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/jenkins-medium-article/illustration-01.png"><img alt="The modern Jenkins cloud architecture" loading="lazy" src="../../assets/jenkins-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. The modern Jenkins cloud architecture.</p><div class="image-meta"><a download="" href="../../assets/jenkins-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>The modern Jenkins cloud architecture</p></details></div></figcaption></figure>
+
+<h3>The #1 SRE Rule of Jenkins</h3>
+<blockquote>
+<p><strong>Set the Controller's "# of executors" to ZERO.</strong></p>
+</blockquote>
+<p>The controller should only schedule jobs, manage credentials, and render UI dashboards. All compilation, containerization, and testing must happen inside <strong>ephemeral Kubernetes pods</strong> that spin up in 5 seconds and are destroyed the instant the build finishes.</p>
+<h2 id="section-2-jenkins-shared-libraries">Jenkins Shared Libraries</h2>
+<p>The single biggest maintenance headache in enterprise CI/CD is <strong>Jenkinsfile duplication</strong>.</p>
+<p>If 100 repositories each have a 350-line pipeline, changing a security scanner requires opening 100 Pull Requests.</p>
+<p>With a <strong>Jenkins Shared Library (JSL)</strong>, you encapsulate standard security scans, container builds, quality gates, and notifications into a centralized Git repository.</p>
+<h3>What the Application Developer Writes:</h3>
+<pre><code class="language-groovy">// Jenkinsfile in the microservice repository
+@Library('enterprise-shared-library@v2.4.0') _
+
+standardMicroservicePipeline {
+    appName      = 'payment-service'
+    language     = 'java'
+    jdkVersion   = '17'
+    sonarQube    = true
+    slackChannel = '#payments-ci'
+}
+</code></pre>
+<p>That’s it. <strong>Five lines.</strong></p>
+<p>The developer specifies <em>what</em> they are building. The platform team's shared library governs <em>how</em> it gets built, tested, scanned, and deployed.</p>
+<figure data-file="illustration-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/jenkins-medium-article/illustration-02.png"><img alt="What the Application Developer Writes" loading="lazy" src="../../assets/jenkins-medium-article/illustration-02.png"/></a><figcaption><p data-caption="">Figure 2. What the Application Developer Writes.</p><div class="image-meta"><a download="" href="../../assets/jenkins-medium-article/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>What the Application Developer Writes</p></details></div></figcaption></figure>
+
+<p>If you need to update a security scanner tomorrow, you make <strong>one commit</strong> in your shared library repo, and every microservice in your company is instantly protected.</p>
+<h2 id="section-3-jenkins-configuration-as-code">Jenkins Configuration as Code</h2>
+<p>Why click through 85 web pages to configure Jenkins when you can declare the entire server in a single YAML file?</p>
+<p>With <strong>JCasC</strong>, your security matrix, credentials, Kubernetes cloud templates, and system settings live in version control:</p>
+<pre><code class="language-yaml"># jenkins.yaml (Configuration as Code)
+jenkins:
+  systemMessage: "PRODUCTION CI CONTROLLER - FULLY AUTOMATED VIA JCASC"
+  numExecutors: 0
+  mode: EXCLUSIVE
+
+  # Define dynamic Kubernetes agent templates
+  clouds:
+    - kubernetes:
+        name: "kubernetes"
+        serverUrl: "https://kubernetes.default.svc"
+        templates:
+          - name: "maven-agent"
+            label: "maven-agent"
+            containers:
+              - name: "maven"
+                image: "maven:3.9-eclipse-temurin-17"
+                command: "sleep"
+                args: "99d"
+
+# Automatically load the global shared library
+unclassified:
+  globalLibraries:
+    libraries:
+      - name: "enterprise-shared-library"
+        defaultVersion: "main"
+        retriever:
+          modernSCM:
+            scm:
+              git:
+                remote: "https://github.com/company/jenkins-shared-library.git"
+</code></pre>
+<p>If your Jenkins controller VM crashes or gets deleted, you spin up a brand-new container, point it to <code>jenkins.yaml</code>, and your entire CI/CD infrastructure is fully restored in <strong>under 60 seconds</strong>.</p>
+<h2 id="section-4-building-images-without-docker-in-docker">Building images without Docker-in-Docker</h2>
+<p>For years, engineers built Docker images inside Jenkins by mounting the host Docker socket (<code>/var/run/docker.sock</code>) or running privileged Docker-in-Docker (DinD).</p>
+<p>This is a massive security risk: any malicious build script can escape the container and take over the underlying host node.</p>
+<p><strong>The Modern Cloud-Native Standard: Kaniko</strong></p>
+<pre><code class="language-groovy">container('kaniko') {
+    sh '''
+    /kaniko/executor \
+      --context=dir://. \
+      --destination=my-registry.com/app:${BUILD_NUMBER} \
+      --cache=true
+    '''
+}
+</code></pre>
+<p>Kaniko builds container images <strong>inside standard user-space containers without requiring root privileges or a Docker daemon</strong>. It’s secure, fast, and purpose-built for Kubernetes.</p>
+<h2 id="section-5-jenkins-operations-checklist">Jenkins operations checklist</h2>
+<ol>
+<li>
+<p><strong>Zero Executors on Controller:</strong> Never run builds on the controller. Always delegate to ephemeral Kubernetes build pods.</p>
+</li>
+<li>
+<p><strong>Always set <code>timeout()</code> and <code>buildDiscarder()</code>:</strong> Prevent zombie jobs from hanging indefinitely and clean up old build logs so disks don't fill up.</p>
+<pre><code class="language-groovy">options {
+    timeout(time: 1, unit: 'HOURS')
+    buildDiscarder(logRotator(numToKeepStr: '30'))
+}
+</code></pre>
+</li>
+<li>
+<p><strong>Use <code>@NonCPS</code> for Heavy Groovy Logic:</strong> In Shared Libraries, mark pure algorithmic methods with <code>@NonCPS</code> to avoid pipeline serialization overhead and <code>NotSerializableException</code> errors.</p>
+</li>
+<li>
+<p><strong>Enforce Least-Privilege RBAC:</strong> Enforce the Role-Based Authorization Strategy plugin; eliminate anonymous or shared user accounts.</p>
+</li>
+</ol>
+<h2 id="section-6-key-takeaways">Key takeaways</h2>
+<p>Jenkins doesn't have to be a fragile snowflake.</p>
+<p>When you treat your CI/CD platform with the same software engineering standards as your applications:</p>
+<ul>
+<li>Controllers become <strong>stateless and disposable</strong>.</li>
+<li>Build environments become <strong>ephemeral and reproducible</strong>.</li>
+<li>Microservice pipelines collapse from hundreds of messy lines into clean, governed, single-line calls.</li>
+</ul>
+<p><em>What’s the craziest legacy Jenkins setup you’ve ever had to modernize? Are you running Jenkins on Kubernetes today? Let me know in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NGINX Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../NGINX_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">NGINX Enterprise Guide</h1>
+    
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-executive-overview">1. Executive Overview</a></li><li><a href="#section-3-2-master-worker-event-loop-architecture">2. Master-Worker &amp; Event Loop Architecture</a></li><li><a href="#section-4-3-configuration-file-hierarchy-contexts">3. Configuration File Hierarchy &amp; Contexts</a></li><li><a href="#section-5-4-location-matching-precedence-engine">4. Location Matching Precedence Engine</a></li><li><a href="#section-6-5-reverse-proxying-load-balancing">5. Reverse Proxying &amp; Load Balancing</a></li><li><a href="#section-7-6-header-mutation-websocket-upgrades">6. Header Mutation &amp; WebSocket Upgrades</a></li><li><a href="#section-8-7-modern-tls-1-3-session-caching">7. Modern TLS 1.3 &amp; Session Caching</a></li><li><a href="#section-9-8-rate-limiting-leaky-bucket-engine">8. Rate Limiting &amp; Leaky Bucket Engine</a></li><li><a href="#section-10-9-complete-production-hardened-nginx-manifest">9. Complete Production Hardened NGINX Manifest</a></li><li><a href="#section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</a></li><li><a href="#section-12-11-edge-caching-microcaching">11. Edge Caching &amp; Microcaching</a></li><li><a href="#section-13-12-security-headers-host-hardening">12. Security Headers &amp; Host Hardening</a></li><li><a href="#section-14-13-high-throughput-performance-tuning">13. High-Throughput Performance Tuning</a></li><li><a href="#section-15-14-observability-json-logs-metrics">14. Observability, JSON Logs &amp; Metrics</a></li><li><a href="#section-16-15-troubleshooting-incident-response-runbook">15. Troubleshooting &amp; Incident Response Runbook</a></li><li><a href="#section-17-16-dynamic-dns-resolution-in-upstreams">16. Dynamic DNS Resolution in Upstreams</a></li><li><a href="#section-18-17-nginx-as-an-api-gateway">17. NGINX as an API Gateway</a></li><li><a href="#section-19-18-architectural-comparison-nginx-vs-haproxy-vs-envoy">18. Architectural Comparison: NGINX vs. HAProxy vs. Envoy</a></li><li><a href="#section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</a></li><li><a href="#section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</a></li></ol></details>
+    <article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform Engineers, SREs, Edge Architects, DevOps Engineers, Security Engineers</li>
+<li><strong>Target Engine</strong> — NGINX Open Source v1.25+ / NGINX Plus (Linux epoll / kqueue)</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / Edge Routing &amp; Proxies</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>NGINX is the world's most ubiquitous, high-performance HTTP server, reverse proxy, and Layer 7 load balancer. Designed specifically to solve the <strong>C10K problem</strong> (handling 10,000+ concurrent connections on a single server), NGINX replaces traditional blocking thread-per-connection architectures with an asynchronous, non-blocking, event-driven master-worker model that operates near the theoretical limits of Linux networking.</p>
+<h2 id="section-2-1-executive-overview">1. Executive Overview</h2>
+<h3>The C10K Problem &amp; The Fall of Apache MPM Prefork</h3>
+<p>In early internet architectures (e.g., Apache HTTPD with MPM Prefork), web servers assigned a <strong>dedicated operating system thread or process to every single concurrent client connection</strong>.</p>
+<p>At enterprise scale (10,000+ simultaneous connections), this model collapses:</p>
+<ol>
+<li><strong>Context-Switching Thrashing:</strong> The Linux kernel spends 80% of its CPU time switching thread registers and memory maps rather than processing HTTP traffic.</li>
+<li><strong>RAM Exhaustion:</strong> Every thread allocates its own private call stack (typically 2MB to 8MB). 10,000 idle keepalive connections consume 80 Gigabytes of RAM just sitting idle.</li>
+<li><strong>Slowloris Vulnerability:</strong> Attackers open thousands of connections and send 1 byte every 10 seconds, exhausting all worker threads and causing total denial-of-service.</li>
+</ol>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/nginx-enterprise-guide/diagram-01.png"><img alt="The C10K Problem &amp; The Fall of Apache MPM Prefork (flow diagram). Shows Legacy Thread-Per-Connection Model (Apache Prefork); Client 1 (Slow Mobile); Thread 1 (Blocked / 8MB RAM Stack); Client 2 (Idle Keepalive)." loading="lazy" src="../../assets/nginx-enterprise-guide/diagram-01.png"/></a><figcaption><p data-caption="">Figure 1. The C10K Problem &amp; The Fall of Apache MPM Prefork (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/nginx-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The C10K Problem &amp; The Fall of Apache MPM Prefork (flow diagram). Shows Legacy Thread-Per-Connection Model (Apache Prefork); Client 1 (Slow Mobile); Thread 1 (Blocked / 8MB RAM Stack); Client 2 (Idle Keepalive).</p></details></div></figcaption></figure>
+
+<h2 id="section-3-2-master-worker-event-loop-architecture">2. Master-Worker &amp; Event Loop Architecture</h2>
+<p>NGINX runs as a multi-process architecture with strict separation of concerns:</p>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/nginx-enterprise-guide/diagram-02.png"><img alt="Master-Worker &amp; Event Loop Architecture (flow diagram). Shows Master Process (Runs as root: PID 101); Reads &amp; Validates nginx.conf; Binds Privileged Ports (80, 443); Spawns &amp; Supervises Worker Processes." loading="lazy" src="../../assets/nginx-enterprise-guide/diagram-02.png"/></a><figcaption><p data-caption="">Figure 2. Master-Worker &amp; Event Loop Architecture (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/nginx-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Master-Worker &amp; Event Loop Architecture (flow diagram). Shows Master Process (Runs as root: PID 101); Reads &amp; Validates nginx.conf; Binds Privileged Ports (80, 443); Spawns &amp; Supervises Worker Processes.</p></details></div></figcaption></figure>
+
+<h3>1. The Master Process</h3>
+<p>Runs as <code>root</code> to bind privileged low ports (<code>80</code>, <code>443</code>) and read sensitive SSL private keys from disk. It never processes live client requests.</p>
+<h3>2. The Worker Processes</h3>
+<p>Run as the unprivileged <code>nginx</code> user. Each worker is single-threaded and pinned to an individual physical CPU core via CPU affinity (<code>worker_cpu_affinity auto</code>).</p>
+<h3>3. The <code>epoll</code> Event Loop</h3>
+<p>Instead of blocking on slow clients, the worker registers thousands of file descriptors with the Linux kernel's <code>epoll</code> subsystem. The kernel notifies the worker <strong>only when data is ready to be read or written</strong>, allowing a single process to handle 50,000+ connections concurrently.</p>
+<h2 id="section-4-3-configuration-file-hierarchy-contexts">3. Configuration File Hierarchy &amp; Contexts</h2>
+<p>An NGINX configuration file is structured into a strict tree of <strong>Contexts</strong> (blocks wrapped in curly braces <code>{}</code>):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>CONTEXT</th>
+<th>SCOPE</th>
+<th>DIRECTIVES ALLOWED</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>main</code></strong></td>
+<td>Global server process</td>
+<td><code>user</code>, <code>worker_processes</code>, <code>error_log</code>, <code>pid</code></td>
+</tr>
+<tr>
+<td><strong><code>events</code></strong></td>
+<td>Connection processing engine</td>
+<td><code>worker_connections</code>, <code>use epoll</code>, <code>multi_accept</code></td>
+</tr>
+<tr>
+<td><strong><code>http</code></strong></td>
+<td>Web / HTTP Layer 7 engine</td>
+<td><code>include</code>, <code>gzip</code>, <code>ssl_ciphers</code>, <code>upstream</code></td>
+</tr>
+<tr>
+<td><strong><code>server</code></strong></td>
+<td>Virtual Host (FQDN &amp; Port)</td>
+<td><code>listen</code>, <code>server_name</code>, <code>ssl_certificate</code></td>
+</tr>
+<tr>
+<td><strong><code>location</code></strong></td>
+<td>URI routing rule</td>
+<td><code>proxy_pass</code>, <code>try_files</code>, <code>root</code>, <code>limit_req</code></td>
+</tr>
+<tr>
+<td><strong><code>upstream</code></strong></td>
+<td>Backend pool load balancer</td>
+<td><code>server</code>, <code>least_conn</code>, <code>keepalive</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-5-4-location-matching-precedence-engine">4. Location Matching Precedence Engine</h2>
+<p>When an HTTP request arrives, NGINX evaluates <code>location</code> blocks using a deterministic algorithm.</p>
+<blockquote>
+<p>[!WARNING]
+<strong>Common Misconception:</strong> Location blocks are <strong>NOT</strong> evaluated in top-to-bottom order! NGINX follows strict priority rules:</p>
+</blockquote>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/nginx-enterprise-guide/diagram-03.png"><img alt="Location Matching Precedence Engine (flow diagram). Shows Incoming URI: /api/v1/checkout; Execute Exact Block (Highest Priority); Execute Preferential Prefix Block (Stops Regex Search!); Execute Regex Block." loading="lazy" src="../../assets/nginx-enterprise-guide/diagram-03.png"/></a><figcaption><p data-caption="">Figure 3. Location Matching Precedence Engine (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/nginx-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>Location Matching Precedence Engine (flow diagram). Shows Incoming URI: /api/v1/checkout; Execute Exact Block (Highest Priority); Execute Preferential Prefix Block (Stops Regex Search!); Execute Regex Block.</p></details></div></figcaption></figure>
+
+<pre><code>+-------------------------------------------------------------------------------------------------------+
+|                                    LOCATION PRECEDENCE PRIORITY TABLE                                 |
++----------+-----------------------+------------------------------------+-------------------------------+
+| PRIORITY | MODIFIER              | DESCRIPTION                        | EXAMPLE                       |
++----------+-----------------------+------------------------------------+-------------------------------+
+| **1st**  | `=`                   | Strict exact string match          | `location = /healthz`         |
+| **2nd**  | `^~`                  | Preferential prefix (blocks regex) | `location ^~ /static/`        |
+| **3rd**  | `~` and `~*`          | Regex (`~` case-sensitive, `~*` not)| `location ~* \.(jpg|png)$`   |
+| **4th**  | *(None)*              | Longest standard prefix match      | `location /api/`              |
++----------+-----------------------+------------------------------------+-------------------------------+
+</code></pre>
+<h2 id="section-6-5-reverse-proxying-load-balancing">5. Reverse Proxying &amp; Load Balancing</h2>
+<p>NGINX terminates client connections and establishes new upstream connections to backend application servers.</p>
+<figure data-file="diagram-04.png" data-marker="FIGURE 4 PNG"><a href="../../assets/nginx-enterprise-guide/diagram-04.png"><img alt="Reverse Proxying &amp; Load Balancing (flow diagram). Shows Untrusted Public Internet; Client HTTPS Request\n(Keepalive: HTTP/2); NGINX Reverse Proxy (Layer 7 Routing &amp; SSL Termination); proxy_pass http://backend_cluster;\n- Terminates TLS\n- Re-writes Host Header\n- Maintains Persistent Upstream Keepalive Pool." loading="lazy" src="../../assets/nginx-enterprise-guide/diagram-04.png"/></a><figcaption><p data-caption="">Figure 4. Reverse Proxying &amp; Load Balancing (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/nginx-enterprise-guide/diagram-04.png">Download diagram-04.png</a><details><summary>Alt text</summary><p>Reverse Proxying &amp; Load Balancing (flow diagram). Shows Untrusted Public Internet; Client HTTPS Request\n(Keepalive: HTTP/2); NGINX Reverse Proxy (Layer 7 Routing &amp; SSL Termination); proxy_pass http://backend_cluster;\n- Terminates TLS\n- Re-writes Host Header\n- Maintains Persistent Upstream Keepalive Pool.</p></details></div></figcaption></figure>
+
+<h3>The Trailing Slash <code>proxy_pass</code> Pitfall</h3>
+<p>The presence or absence of a trailing slash in <code>proxy_pass</code> completely alters URI rewriting behavior:</p>
+<pre><code class="language-nginx"># CASE 1: With Trailing Slash (REPLACES matched URI segment)
+location /api/ {
+    proxy_pass http://backend:8080/;
+}
+# Request: /api/v1/users ---&gt; Proxied to Upstream as: /v1/users
+
+# CASE 2: Without Trailing Slash (APPENDS full original URI)
+location /api/ {
+    proxy_pass http://backend:8080;
+}
+# Request: /api/v1/users ---&gt; Proxied to Upstream as: /api/v1/users
+</code></pre>
+<h2 id="section-7-6-header-mutation-websocket-upgrades">6. Header Mutation &amp; WebSocket Upgrades</h2>
+<p>When proxying traffic, NGINX strips the client's original host and IP by default. You must explicitly pass them forward:</p>
+<pre><code class="language-nginx"># Standard Production Reverse Proxy Header Pass
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+
+# WebSocket Protocol Upgrade Configuration
+proxy_http_version 1.1;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection "upgrade";
+</code></pre>
+<h2 id="section-8-7-modern-tls-1-3-session-caching">7. Modern TLS 1.3 &amp; Session Caching</h2>
+<p>Enforce modern cryptographic security while minimizing CPU overhead:</p>
+<pre><code class="language-nginx"># SSL/TLS Hardening
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
+ssl_prefer_server_ciphers off;
+
+# Performance: SSL Session Caching &amp; Resumption (Bypasses repeated TLS handshakes)
+ssl_session_cache shared:SSL:20m;    # 20MB cache holds ~80,000 sessions
+ssl_session_timeout 1d;
+ssl_session_tickets off;             # Disabling tickets preserves Forward Secrecy
+
+# OCSP Stapling (Speeds up client browser SSL verification)
+ssl_stapling on;
+ssl_stapling_verify on;
+resolver 1.1.1.1 8.8.8.8 valid=300s;
+</code></pre>
+<h2 id="section-9-8-rate-limiting-leaky-bucket-engine">8. Rate Limiting &amp; Leaky Bucket Engine</h2>
+<p>NGINX implements rate limiting using the <strong>Leaky Bucket Algorithm</strong>:</p>
+<figure data-file="diagram-05.png" data-marker="FIGURE 5 PNG"><a href="../../assets/nginx-enterprise-guide/diagram-05.png"><img alt="Rate Limiting &amp; Leaky Bucket Engine (flow diagram). Shows Incoming Client Requests; Leaky Bucket Buffer (capacity: burst=10); Allowed to Application; HTTP 429 Too Many Requests." loading="lazy" src="../../assets/nginx-enterprise-guide/diagram-05.png"/></a><figcaption><p data-caption="">Figure 5. Rate Limiting &amp; Leaky Bucket Engine (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/nginx-enterprise-guide/diagram-05.png">Download diagram-05.png</a><details><summary>Alt text</summary><p>Rate Limiting &amp; Leaky Bucket Engine (flow diagram). Shows Incoming Client Requests; Leaky Bucket Buffer (capacity: burst=10); Allowed to Application; HTTP 429 Too Many Requests.</p></details></div></figcaption></figure>
+
+<pre><code class="language-nginx"># Define 10MB in-memory zone tracking client IPs at 10 requests/second
+limit_req_zone $binary_remote_addr zone=api_limit:10m rate=10r/s;
+
+server {
+    location /api/ {
+        # Allow bursts of up to 20 requests without delay; reject overflow with 429
+        limit_req zone=api_limit burst=20 nodelay;
+        limit_req_status 429;
+        proxy_pass http://backend;
+    }
+}
+</code></pre>
+<h2 id="section-10-9-complete-production-hardened-nginx-manifest">9. Complete Production Hardened NGINX Manifest</h2>
+<p>Below is an enterprise-grade <code>/etc/nginx/nginx.conf</code> designed for high throughput, security, microcaching, and structured observability.</p>
+<pre><code class="language-nginx">user nginx;
+worker_processes auto;
+worker_cpu_affinity auto;
+worker_rlimit_nofile 65535;
+pid /var/run/nginx.pid;
+
+events {
+    worker_connections 8192;
+    use epoll;
+    multi_accept on;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+
+    # 1. Performance: Linux Zero-Copy Networking
+    sendfile on;
+    tcp_nopush on;
+    tcp_nodelay on;
+    keepalive_timeout 65;
+    types_hash_max_size 2048;
+    server_tokens off; # Hides NGINX version string
+
+    # 2. Structured JSON Logging for ELK / Loki / Datadog
+    log_format json_analytics escape=json '{'
+        '"time_local": "$time_iso8601",'
+        '"client_ip": "$remote_addr",'
+        '"remote_user": "$remote_user",'
+        '"request": "$request",'
+        '"status": $status,'
+        '"body_bytes_sent": $body_bytes_sent,'
+        '"request_time": $request_time,'
+        '"upstream_response_time": "$upstream_response_time",'
+        '"upstream_addr": "$upstream_addr",'
+        '"http_referrer": "$http_referer",'
+        '"http_user_agent": "$http_user_agent"'
+    '}';
+
+    access_log /var/log/nginx/access_json.log json_analytics buffer=32k flush=5s;
+    error_log /var/log/nginx/error.log warn;
+
+    # 3. Gzip Compression
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml;
+
+    # 4. Upstream Pool with Persistent Keepalive Sockets
+    upstream backend_pool {
+        least_conn;
+        server 10.0.10.11:8080 max_fails=3 fail_timeout=10s;
+        server 10.0.10.12:8080 max_fails=3 fail_timeout=10s;
+        keepalive 64; # Reuses persistent TCP connections to backends!
+    }
+
+    # 5. Security Headers Map
+    map $scheme $hsts_header {
+        https   "max-age=31536000; includeSubDomains; preload";
+    }
+
+    server {
+        listen 80;
+        listen [::]:80;
+        server_name api.company.com;
+        return 301 https://$host$request_uri;
+    }
+
+    server {
+        listen 443 ssl http2;
+        listen [::]:443 ssl http2;
+        server_name api.company.com;
+
+        ssl_certificate /etc/nginx/ssl/live/api.company.com/fullchain.pem;
+        ssl_certificate_key /etc/nginx/ssl/live/api.company.com/privkey.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_ciphers HIGH:!aNULL:!MD5;
+
+        # Enterprise Security Headers
+        add_header Strict-Transport-Security $hsts_header always;
+        add_header X-Frame-Options "DENY" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-XSS-Protection "1; mode=block" always;
+
+        location / {
+            proxy_pass http://backend_pool;
+            proxy_http_version 1.1;
+            proxy_set_header Connection ""; # Required for upstream keepalives!
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+
+            proxy_connect_timeout 5s;
+            proxy_read_timeout 30s;
+            proxy_send_timeout 30s;
+        }
+
+        # Internal Health Check Endpoint
+        location = /healthz {
+            access_log off;
+            default_type text/plain;
+            return 200 "OK\n";
+        }
+    }
+}
+</code></pre>
+<h2 id="section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</h2>
+<p>Test NGINX reverse proxying, load balancing, and rate limiting locally using Docker Compose.</p>
+<h3>Step 1: Docker Compose Lab (<code>docker-compose.yml</code>)</h3>
+<pre><code class="language-yaml">version: '3.8'
+
+services:
+  nginx-edge:
+    image: nginx:1.25-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - app-01
+      - app-02
+
+  app-01:
+    image: hashicorp/http-echo:0.2.3
+    command: ["-text=BACKEND REPLICA 01"]
+
+  app-02:
+    image: hashicorp/http-echo:0.2.3
+    command: ["-text=BACKEND REPLICA 02"]
+</code></pre>
+<h3>Step 2: Lab Configuration (<code>nginx.conf</code>)</h3>
+<pre><code class="language-nginx">events { worker_connections 1024; }
+
+http {
+    upstream echo_servers {
+        server app-01:5678;
+        server app-02:5678;
+    }
+
+    limit_req_zone $binary_remote_addr zone=test_limit:10m rate=2r/s;
+
+    server {
+        listen 80;
+
+        location / {
+            limit_req zone=test_limit burst=3 nodelay;
+            limit_req_status 429;
+            proxy_pass http://echo_servers;
+        }
+    }
+}
+</code></pre>
+<h3>Step 3: Launch and Test Traffic Distribution &amp; Rate Limiting</h3>
+<pre><code class="language-bash"># 1. Start the stack
+docker compose up -d
+
+# 2. Test round-robin load balancing
+curl http://localhost:8080/ # Returns: BACKEND REPLICA 01
+curl http://localhost:8080/ # Returns: BACKEND REPLICA 02
+
+# 3. Test Rate Limiting overflow (Spam 10 requests)
+for i in {1..10}; do curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8080/; done
+# Output shows 200 OK followed by HTTP 429 Too Many Requests!
+</code></pre>
+<h3>Step 4: Cleanup</h3>
+<pre><code class="language-bash">docker compose down
+</code></pre>
+<h2 id="section-12-11-edge-caching-microcaching">11. Edge Caching &amp; Microcaching</h2>
+<p>Save 90%+ of backend compute resources by caching API responses for just 1–5 seconds (<strong>Microcaching</strong>):</p>
+<pre><code class="language-nginx">proxy_cache_path /var/cache/nginx levels=1:2 keys_zone=api_cache:10m max_size=1g inactive=60m use_temp_path=off;
+
+server {
+    location /api/catalog {
+        proxy_cache api_cache;
+        proxy_cache_valid 200 302 5s;       # Microcache for 5 seconds
+        proxy_cache_use_stale error timeout updating http_500 http_502;
+        proxy_cache_lock on;                # Thundering herd protection!
+        add_header X-Cache-Status $upstream_cache_status;
+
+        proxy_pass http://backend_pool;
+    }
+}
+</code></pre>
+<h2 id="section-13-12-security-headers-host-hardening">12. Security Headers &amp; Host Hardening</h2>
+<p>Protect against clickjacking, MIME sniffing, and cross-site scripting:</p>
+<pre><code class="language-nginx"># Hide NGINX identity
+server_tokens off;
+
+# Prevent clickjacking attacks inside iframes
+add_header X-Frame-Options "DENY" always;
+
+# Prevent browser from guessing MIME types
+add_header X-Content-Type-Options "nosniff" always;
+
+# Content Security Policy (CSP) baseline
+add_header Content-Security-Policy "default-src 'self' https: data: 'unsafe-inline'" always;
+</code></pre>
+<h2 id="section-14-13-high-throughput-performance-tuning">13. High-Throughput Performance Tuning</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>DIRECTIVE</th>
+<th>RECOMMENDED VALUE</th>
+<th>PERFORMANCE IMPACT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sendfile</code></td>
+<td><code>on</code></td>
+<td>Zero-copy DMA transfer from disk direct to socket buffer.</td>
+</tr>
+<tr>
+<td><code>tcp_nopush</code></td>
+<td><code>on</code></td>
+<td>Sends HTTP response headers and body in a single full packet.</td>
+</tr>
+<tr>
+<td><code>tcp_nodelay</code></td>
+<td><code>on</code></td>
+<td>Disables Nagle's algorithm for low-latency small packets.</td>
+</tr>
+<tr>
+<td><code>worker_rlimit_nofile</code></td>
+<td><code>65535</code></td>
+<td>Increases file descriptor limits for worker processes.</td>
+</tr>
+<tr>
+<td><code>keepalive</code></td>
+<td><code>64</code> (in upstream)</td>
+<td>Reuses persistent TCP sockets to backends (No 3-way handshake)</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-15-14-observability-json-logs-metrics">14. Observability, JSON Logs &amp; Metrics</h2>
+<h3>Upstream Response Time vs. Request Time</h3>
+<ul>
+<li><code>$request_time</code>: Total time from the moment the first client byte was read until the last byte was acknowledged. (Includes client network latency).</li>
+<li><code>$upstream_response_time</code>: Exact time spent waiting for the backend application server to respond.</li>
+</ul>
+<pre><code class="language-bash"># SRE Pro-Tip: Find the slowest backend responses in the last 1,000 requests
+tail -n 1000 /var/log/nginx/access_json.log | jq -r '[.upstream_response_time, .request] | @tsv' | sort -rn | head -n 10
+</code></pre>
+<h2 id="section-16-15-troubleshooting-incident-response-runbook">15. Troubleshooting &amp; Incident Response Runbook</h2>
+<figure data-file="diagram-06.png" data-marker="FIGURE 6 PNG"><a href="../../assets/nginx-enterprise-guide/diagram-06.png"><img alt="Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows HTTP Error Returned to Client; Backend connection refused\nFix: Backend crashed or not listening on port; Backend took too long\nFix: Check database locks, increase proxy_read_timeout; Upload body exceeded cap\nFix: Increase client_max_body_size (default: 1M)." loading="lazy" src="../../assets/nginx-enterprise-guide/diagram-06.png"/></a><figcaption><p data-caption="">Figure 6. Troubleshooting &amp; Incident Response Runbook (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/nginx-enterprise-guide/diagram-06.png">Download diagram-06.png</a><details><summary>Alt text</summary><p>Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows HTTP Error Returned to Client; Backend connection refused\nFix: Backend crashed or not listening on port; Backend took too long\nFix: Check database locks, increase proxy_read_timeout; Upload body exceeded cap\nFix: Increase client_max_body_size (default: 1M).</p></details></div></figcaption></figure>
+
+<h2 id="section-17-16-dynamic-dns-resolution-in-upstreams">16. Dynamic DNS Resolution in Upstreams</h2>
+<p>When proxying to cloud load balancers (AWS ALBs) or Kubernetes services where IPs change dynamically, standard NGINX caches the DNS IP <strong>at startup</strong>, causing <code>502 Bad Gateway</code> errors when the cloud balancer rotates IPs!</p>
+<h3>The SRE Solution: Dynamic DNS Resolution via Variables</h3>
+<pre><code class="language-nginx">server {
+    resolver 10.0.0.2 valid=10s; # Query internal VPC DNS every 10 seconds
+
+    location / {
+        # Using a variable forces NGINX to re-resolve DNS dynamically!
+        set $upstream_endpoint "http://internal-alb.us-east-1.elb.amazonaws.com";
+        proxy_pass $upstream_endpoint;
+    }
+}
+</code></pre>
+<h2 id="section-18-17-nginx-as-an-api-gateway">17. NGINX as an API Gateway</h2>
+<p>Validate authentication tokens before traffic ever touches backend microservices:</p>
+<pre><code class="language-nginx">location /api/orders/ {
+    # Forward request to internal auth service first
+    auth_request /internal/auth/validate;
+    
+    proxy_pass http://orders_service;
+}
+
+location = /internal/auth/validate {
+    internal;
+    proxy_pass http://auth_service/validate_jwt;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+}
+</code></pre>
+<h2 id="section-19-18-architectural-comparison-nginx-vs-haproxy-vs-envoy">18. Architectural Comparison: NGINX vs. HAProxy vs. Envoy</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>ATTRIBUTE</th>
+<th>NGINX</th>
+<th>HAPROXY</th>
+<th>ENVOY PROXY</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Best Use Case</td>
+<td>Static Web + Reverse Proxy</td>
+<td>Raw TCP / L4/L7 Concurrency</td>
+<td>Service Mesh &amp; K8s</td>
+</tr>
+<tr>
+<td>Memory Efficiency</td>
+<td><strong>Extremely High</strong></td>
+<td><strong>Extremely High</strong></td>
+<td>Moderate</td>
+</tr>
+<tr>
+<td>Dynamic Config</td>
+<td>Reload (<code>SIGHUP</code>) or Plus</td>
+<td>Runtime Socket / Dynamic</td>
+<td><strong>xDS gRPC APIs</strong></td>
+</tr>
+<tr>
+<td>Ecosystem &amp; Docs</td>
+<td><strong>Largest on Earth</strong></td>
+<td>Mature</td>
+<td>CNCF Standard</td>
+</tr>
+<tr>
+<td>HTTP/3 &amp; QUIC</td>
+<td>Supported (Modern v1.25+)</td>
+<td>Supported</td>
+<td>Fully Native</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Anti-Pattern</th>
+<th style="text-align:left">Operational Risk</th>
+<th style="text-align:left">Architectural Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong><code>if</code> is Evil inside Location</strong></td>
+<td style="text-align:left">Triggers silent memory corruption or unexpected 404s.</td>
+<td style="text-align:left">Use <code>map</code> blocks or separate location directives.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Missing Upstream Keepalives</strong></td>
+<td style="text-align:left">Opens a brand-new TCP handshake for every single request.</td>
+<td style="text-align:left">Define <code>keepalive 64;</code> in <code>upstream</code> and <code>proxy_http_version 1.1</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Unbounded Upload Limits</strong></td>
+<td style="text-align:left">Large client requests crash backends or trigger 413s.</td>
+<td style="text-align:left">Explicitly configure <code>client_max_body_size 10M;</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Static DNS Caching on Cloud ALBs</strong></td>
+<td style="text-align:left">Requests fail with 502 when cloud load balancer IPs rotate.</td>
+<td style="text-align:left">Use <code>resolver</code> and pass upstreams via variables.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</h2>
+<p>Before signing off on any production NGINX edge deployment:</p>
+<h3>1. Concurrency &amp; Performance</h3>
+<ul>
+<li>[ ] <code>worker_processes auto;</code> and <code>worker_cpu_affinity auto;</code> are configured.</li>
+<li>[ ] <code>worker_connections</code> set to ≥ 4096 and <code>worker_rlimit_nofile</code> set to ≥ 65535.</li>
+<li>[ ] <code>sendfile</code>, <code>tcp_nopush</code>, and <code>tcp_nodelay</code> are enabled.</li>
+<li>[ ] Upstream blocks configure persistent <code>keepalive</code> sockets.</li>
+</ul>
+<h3>2. Cryptographic Security &amp; Hardening</h3>
+<ul>
+<li>[ ] <code>server_tokens off;</code> hides NGINX version string.</li>
+<li>[ ] TLS 1.0 and 1.1 are disabled; TLS 1.2 and 1.3 enforced.</li>
+<li>[ ] HSTS, X-Frame-Options, and X-Content-Type-Options headers are active.</li>
+<li>[ ] Rate limiting zones (<code>limit_req_zone</code>) protect sensitive API endpoints.</li>
+</ul>
+<h3>3. Observability &amp; Logging</h3>
+<ul>
+<li>[ ] Access logs format structured JSON including <code>$request_time</code> and <code>$upstream_response_time</code>.</li>
+<li>[ ] Log rotation (<code>logrotate</code>) is active with compression enabled.</li>
+<li>[ ] Healthcheck endpoint (<code>/healthz</code>) is defined with access logging disabled.</li>
+</ul>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

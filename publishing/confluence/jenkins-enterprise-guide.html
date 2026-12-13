@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jenkins and Shared Libraries Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../JENKINS_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Jenkins and Shared Libraries Enterprise Guide</h1>
+    
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-executive-overview">1. Executive Overview</a></li><li><a href="#section-3-2-pipeline-fundamentals-scripted-vs-declarative">2. Pipeline Fundamentals: Scripted vs. Declarative</a></li><li><a href="#section-4-3-distributed-architecture-controller-vs-ephemeral-agents">3. Distributed Architecture: Controller vs. Ephemeral Agents</a></li><li><a href="#section-5-4-jenkins-shared-libraries-jsl-deep-dive">4. Jenkins Shared Libraries (JSL) Deep Dive</a></li><li><a href="#section-6-5-jsl-anatomy-vars-src-and-resources">5. JSL Anatomy: vars/, src/, and resources/</a></li><li><a href="#section-7-6-industry-standard-plugin-ecosystem">6. Industry-Standard Plugin Ecosystem</a></li><li><a href="#section-8-7-jenkins-configuration-as-code-jcasc">7. Jenkins Configuration as Code (JCasC)</a></li><li><a href="#section-9-8-security-hardening-groovy-sandbox">8. Security Hardening &amp; Groovy Sandbox</a></li><li><a href="#section-10-9-complete-production-pipeline-breakdown">9. Complete Production Pipeline Breakdown</a></li><li><a href="#section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</a></li><li><a href="#section-12-11-advanced-flow-control-parallel-matrix">11. Advanced Flow Control: Parallel &amp; Matrix</a></li><li><a href="#section-13-12-secrets-management-vault-integration">12. Secrets Management &amp; Vault Integration</a></li><li><a href="#section-14-13-multibranch-pipelines-webhook-governance">13. Multibranch Pipelines &amp; Webhook Governance</a></li><li><a href="#section-15-14-testing-code-quality-governance">14. Testing &amp; Code Quality Governance</a></li><li><a href="#section-16-15-ephemeral-kubernetes-build-pods-deep-dive">15. Ephemeral Kubernetes Build Pods Deep Dive</a></li><li><a href="#section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</a></li><li><a href="#section-18-17-high-performance-jvm-tuning-scale">17. High Performance, JVM Tuning &amp; Scale</a></li><li><a href="#section-19-18-architectural-comparison-jenkins-vs-modern-ci-cd">18. Architectural Comparison: Jenkins vs. Modern CI/CD</a></li><li><a href="#section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</a></li><li><a href="#section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</a></li></ol></details>
+    <article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform Engineers, SREs, DevOps Engineers, Pipeline Architects, Security Operations</li>
+<li><strong>Target Engine</strong> — Jenkins LTS v2.440+ (Configuration as Code v1.75+ / Pipeline v590+)</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / Continuous Integration (CI/CD)</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>Jenkins remains the backbone of enterprise continuous integration. However, modern production standards have evolved past brittle, manually configured "snowflake" web consoles and monolithic Freestyle jobs. Modern enterprise Jenkins relies on <strong>Configuration as Code (JCasC)</strong> for controller provisioning, <strong>Ephemeral Kubernetes Agents</strong> for workload isolation, and standardized <strong>Jenkins Shared Libraries (JSL)</strong> to enforce DRY, audited compliance policies across thousands of microservices.</p>
+<h2 id="section-2-1-executive-overview">1. Executive Overview</h2>
+<h3>The "Snowflake" Jenkins Antipattern</h3>
+<p>Without rigorous platform governance, Jenkins deployments devolve into "Snowflake Servers"—heavily customized, un-reproducible controllers configured through manual Web UI clicks over several years:</p>
+<ol>
+<li><strong>Plugin Dependency Rot ("Plugin Hell"):</strong> Upgrading one plugin breaks five others, paralyzing the platform team.</li>
+<li><strong>Build Execution on the Controller:</strong> Developers run heavy compilation, Docker builds, and testing directly on the Jenkins Controller, triggering catastrophic JVM Out-Of-Memory (<code>OOMKilled</code>) crashes that take down the entire company's CI/CD.</li>
+<li><strong>Pipeline Duplication:</strong> Hundreds of git repositories contain copy-pasted 400-line <code>Jenkinsfile</code> scripts. When a security scanner or Docker registry changes, updating every repository requires months of manual effort.</li>
+</ol>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/jenkins-enterprise-guide/diagram-01.png"><img alt="The Snowflake Jenkins Antipattern (flow diagram). Shows The Legacy Snowflake Jenkins Anti-Pattern; Manual Web UI Clicks; Monolithic Jenkins Controller; Heavy Builds run on Controller." loading="lazy" src="../../assets/jenkins-enterprise-guide/diagram-01.png"/></a><figcaption><p data-caption="">Figure 1. The Snowflake Jenkins Antipattern (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/jenkins-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The Snowflake Jenkins Antipattern (flow diagram). Shows The Legacy Snowflake Jenkins Anti-Pattern; Manual Web UI Clicks; Monolithic Jenkins Controller; Heavy Builds run on Controller.</p></details></div></figcaption></figure>
+
+<h3>Core Problems Solved by Modern Enterprise Standards</h3>
+<ul>
+<li><strong>Standardized CI/CD as Code:</strong> The entire controller configuration is declared in a single version-controlled YAML file via <strong>JCasC</strong>.</li>
+<li><strong>Ephemeral Elastic Agents:</strong> Builds run in isolated Kubernetes Pods that spin up in seconds and vanish upon completion, eliminating resource contention and dirty workspaces.</li>
+<li><strong>Enterprise Shared Libraries:</strong> Centralizes testing, security scanning, container packaging, and deployment logic into single-line calls (<code>standardMicroservicePipeline()</code>).</li>
+</ul>
+<h2 id="section-3-2-pipeline-fundamentals-scripted-vs-declarative">2. Pipeline Fundamentals: Scripted vs. Declarative</h2>
+<p>Jenkins supports two distinct pipeline formats: <strong>Declarative</strong> and <strong>Scripted</strong>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>DIMENSION</th>
+<th>DECLARATIVE PIPELINE (Recommended)</th>
+<th>SCRIPTED PIPELINE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Syntax Model</td>
+<td>Strict, structured, declarative schema</td>
+<td>Groovy-based programming script</td>
+</tr>
+<tr>
+<td>Guardrails</td>
+<td>Enforces standard <code>stages</code>, <code>steps</code></td>
+<td>Arbitrary loops, method calls, logic</td>
+</tr>
+<tr>
+<td>Learning Curve</td>
+<td>Low; easy for developers to parse</td>
+<td>Steep; requires Groovy mastery</td>
+</tr>
+<tr>
+<td>Blue Ocean Visual</td>
+<td>100% compatible with pipeline visualizers</td>
+<td>Often renders as a single opaque block</td>
+</tr>
+<tr>
+<td>Best Use Case</td>
+<td><strong>95% of enterprise microservices</strong></td>
+<td>Complex, dynamic runtime stage synthesis</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Declarative Pipeline Core Structure</h3>
+<pre><code class="language-groovy">pipeline {
+    agent {
+        kubernetes {
+            yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+  - name: maven
+    image: maven:3.9-eclipse-temurin-17
+    command: ['sleep', '99d']
+'''
+        }
+    }
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        disableConcurrentBuilds()
+    }
+    stages {
+        stage('Compile &amp; Test') {
+            steps {
+                container('maven') {
+                    sh 'mvn clean verify'
+                }
+            }
+        }
+    }
+    post {
+        always {
+            cleanWs()
+        }
+        failure {
+            slackSend channel: '#ci-alerts', color: 'danger', message: "Build Failed: ${env.JOB_NAME} #${env.BUILD_NUMBER}"
+        }
+    }
+}
+</code></pre>
+<h2 id="section-4-3-distributed-architecture-controller-vs-ephemeral-agents">3. Distributed Architecture: Controller vs. Ephemeral Agents</h2>
+<p>The Jenkins Controller is a <strong>control plane</strong>, not a build engine.</p>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/jenkins-enterprise-guide/diagram-02.png"><img alt="Distributed Architecture Controller vs. Ephemeral Agents (flow diagram). Shows Jenkins Controller Tier (Control Plane Only); Web Dashboard &amp; REST API; Build Queue &amp; Job Scheduler; Plugin Manager (JCasC / Git)." loading="lazy" src="../../assets/jenkins-enterprise-guide/diagram-02.png"/></a><figcaption><p data-caption="">Figure 2. Distributed Architecture Controller vs. Ephemeral Agents (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/jenkins-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Distributed Architecture Controller vs. Ephemeral Agents (flow diagram). Shows Jenkins Controller Tier (Control Plane Only); Web Dashboard &amp; REST API; Build Queue &amp; Job Scheduler; Plugin Manager (JCasC / Git).</p></details></div></figcaption></figure>
+
+<h3>The SRE Golden Rule: Zero Build Executors on the Controller</h3>
+<p>Set the Controller's <code># of executors</code> to <strong><code>0</code></strong>:</p>
+<ul>
+<li>Prevents rogue scripts from consuming the controller's CPU, disk, or memory.</li>
+<li>Ensures a build crash never causes a controller outage.</li>
+<li>Guarantees complete clean-state execution for every build.</li>
+</ul>
+<h2 id="section-5-4-jenkins-shared-libraries-jsl-deep-dive">4. Jenkins Shared Libraries (JSL) Deep Dive</h2>
+<p>Instead of copying 200 lines of pipeline boilerplate into every git repository, an enterprise maintains a single, centrally governed <strong>Jenkins Shared Library</strong>.</p>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/jenkins-enterprise-guide/diagram-03.png"><img alt="Jenkins Shared Libraries (JSL) Deep Dive (flow diagram). Shows Application Git Repo\n(Jenkinsfile: 5 Lines!); Jenkins Controller; Central Shared Library Repo\n(vars/standardPipeline.groovy); Executes Standardized Pipeline:\n- Security Scan\n- SonarQube Gate\n- Docker Build\n- ArgoCD Sync." loading="lazy" src="../../assets/jenkins-enterprise-guide/diagram-03.png"/></a><figcaption><p data-caption="">Figure 3. Jenkins Shared Libraries (JSL) Deep Dive (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/jenkins-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>Jenkins Shared Libraries (JSL) Deep Dive (flow diagram). Shows Application Git Repo\n(Jenkinsfile: 5 Lines!); Jenkins Controller; Central Shared Library Repo\n(vars/standardPipeline.groovy); Executes Standardized Pipeline:\n- Security Scan\n- SonarQube Gate\n- Docker Build\n- ArgoCD Sync.</p></details></div></figcaption></figure>
+
+<h3>The Resulting Application <code>Jenkinsfile</code></h3>
+<p>With a shared library, an application team's pipeline collapses into this clean, declarative invocation:</p>
+<pre><code class="language-groovy">// Jenkinsfile in microservice repository
+@Library('enterprise-shared-library@v2.4.0') _
+
+standardMicroservicePipeline {
+    appName        = 'payment-service'
+    language       = 'java'
+    jdkVersion     = '17'
+    sonarQube      = true
+    containerPort  = 8080
+    slackChannel   = '#payments-alerts'
+}
+</code></pre>
+<h2 id="section-6-5-jsl-anatomy-vars-src-and-resources">5. JSL Anatomy: <code>vars/</code>, <code>src/</code>, and <code>resources/</code></h2>
+<p>A Jenkins Shared Library must adhere strictly to the standardized directory layout:</p>
+<pre><code>enterprise-shared-library/
+├── vars/
+│   ├── standardMicroservicePipeline.groovy  # Global custom pipeline DSL step
+│   ├── notifySlack.groovy                   # Helper custom step
+│   └── runSecurityScan.groovy               # Security wrapper step
+├── src/
+│   └── com/company/ci/
+│       ├── DockerBuilder.groovy             # Reusable pure Groovy business class
+│       └── GitUtils.groovy                  # Pure helper utilities
+├── resources/
+│   └── com/company/ci/
+│       └── spotbugs-exclude.xml             # Static configurations / templates
+</code></pre>
+<h3>1. The Global Step (<code>vars/standardMicroservicePipeline.groovy</code>)</h3>
+<p>Files inside <code>vars/</code> expose custom keywords available globally in any <code>Jenkinsfile</code>:</p>
+<pre><code class="language-groovy">// vars/standardMicroservicePipeline.groovy
+def call(Map config = [:]) {
+    pipeline {
+        agent {
+            kubernetes {
+                yaml renderPodYaml(config)
+            }
+        }
+        stages {
+            stage('Security Lint') {
+                steps {
+                    sh 'trivy fs --severity HIGH,CRITICAL .'
+                }
+            }
+            stage('Build &amp; Test') {
+                steps {
+                    sh "mvn clean test"
+                }
+            }
+            stage('Containerize') {
+                steps {
+                    script {
+                        def builder = new com.company.ci.DockerBuilder(this)
+                        builder.buildAndPush(config.appName)
+                    }
+                }
+            }
+        }
+    }
+}
+</code></pre>
+<h3>2. Continuation Passing Style (CPS) &amp; <code>@NonCPS</code></h3>
+<p>Jenkins pauses and serializes pipeline state to disk across steps. If you write raw Groovy methods containing complex loops, regex, or non-serializable objects (like XML parsers), you will encounter <code>NotSerializableException</code>.</p>
+<ul>
+<li>Mark standard algorithmic helpers with <code>@NonCPS</code>:</li>
+</ul>
+<pre><code class="language-groovy">@NonCPS
+def parseCustomJson(String jsonText) {
+    // Pure fast Groovy execution without pipeline checkpoint overhead
+    return new groovy.json.JsonSlurper().parseText(jsonText)
+}
+</code></pre>
+<h2 id="section-7-6-industry-standard-plugin-ecosystem">6. Industry-Standard Plugin Ecosystem</h2>
+<p>Installing 150 random plugins is the fastest route to an unmaintainable controller. Standardize strictly on these core plugins:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>PLUGIN</th>
+<th>PRIMARY PURPOSE</th>
+<th>ARCHITECTURAL VALUE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>configuration-as-code</strong></td>
+<td>Controller automation</td>
+<td>Defines all Jenkins settings in reproducible YAML</td>
+</tr>
+<tr>
+<td><strong>kubernetes</strong></td>
+<td>Dynamic compute scaling</td>
+<td>Provisions ephemeral build pods in K8s on demand</td>
+</tr>
+<tr>
+<td><strong>workflow-aggregator</strong></td>
+<td>Pipeline engine</td>
+<td>Provides Declarative and Scripted Pipeline DSL</td>
+</tr>
+<tr>
+<td><strong>git / github-branch-source</strong></td>
+<td>SCM Integration</td>
+<td>Discovers branches and PRs automatically</td>
+</tr>
+<tr>
+<td><strong>credentials-binding</strong></td>
+<td>Secret management</td>
+<td>Injects secrets safely with automatic CLI masking</td>
+</tr>
+<tr>
+<td><strong>role-strategy</strong></td>
+<td>Fine-grained RBAC</td>
+<td>Enforces Project and Folder-level authorization</td>
+</tr>
+<tr>
+<td><strong>sonar</strong></td>
+<td>Code quality gates</td>
+<td>Fails pipelines if code coverage drops &lt; 80%</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-8-7-jenkins-configuration-as-code-jcasc">7. Jenkins Configuration as Code (JCasC)</h2>
+<p>JCasC allows the platform team to build, destroy, and recreate the Jenkins Controller in seconds from version-controlled YAML.</p>
+<figure data-file="diagram-04.png" data-marker="FIGURE 4 PNG"><a href="../../assets/jenkins-enterprise-guide/diagram-04.png"><img alt="Jenkins Configuration as Code (JCasC) (flow diagram). Shows Git: jenkins.yaml; JCasC Bootstrapper; Configured Controller:\n- Security &amp; RBAC\n- Cloud Providers (K8s)\n- System Settings\n- Pre-Loaded Shared Libraries." loading="lazy" src="../../assets/jenkins-enterprise-guide/diagram-04.png"/></a><figcaption><p data-caption="">Figure 4. Jenkins Configuration as Code (JCasC) (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/jenkins-enterprise-guide/diagram-04.png">Download diagram-04.png</a><details><summary>Alt text</summary><p>Jenkins Configuration as Code (JCasC) (flow diagram). Shows Git: jenkins.yaml; JCasC Bootstrapper; Configured Controller:\n- Security &amp; RBAC\n- Cloud Providers (K8s)\n- System Settings\n- Pre-Loaded Shared Libraries.</p></details></div></figcaption></figure>
+
+<h3>Production <code>jenkins.yaml</code> Configuration</h3>
+<pre><code class="language-yaml">jenkins:
+  systemMessage: "PRODUCTION ENTERPRISE JENKINS - MANAGED STRICTLY VIA JCASC"
+  numExecutors: 0
+  mode: EXCLUSIVE
+  scmCheckoutRetryCount: 3
+
+  # Configure Dynamic Kubernetes Cloud Provider
+  clouds:
+    - kubernetes:
+        name: "kubernetes"
+        serverUrl: "https://kubernetes.default.svc"
+        jenkinsUrl: "http://jenkins-service.monitoring.svc:8080"
+        containerCapStr: "100"
+        templates:
+          - name: "standard-maven"
+            label: "maven-agent"
+            containers:
+              - name: "maven"
+                image: "maven:3.9-eclipse-temurin-17"
+                command: "sleep"
+                args: "99d"
+
+  # Enforce Role-Based Authorization Strategy
+  authorizationStrategy:
+    roleBased:
+      roles:
+        global:
+          - name: "admin"
+            permissions:
+              - "Overall/Administer"
+            assignments:
+              - "platform-admins-group"
+          - name: "read-only"
+            permissions:
+              - "Overall/Read"
+              - "Job/Read"
+            assignments:
+              - "authenticated"
+
+# Pre-load Global Jenkins Shared Library automatically
+unclassified:
+  globalLibraries:
+    libraries:
+      - name: "enterprise-shared-library"
+        defaultVersion: "main"
+        retriever:
+          modernSCM:
+            scm:
+              git:
+                remote: "https://github.com/company-org/jenkins-shared-library.git"
+                credentialsId: "github-service-token"
+</code></pre>
+<h2 id="section-9-8-security-hardening-groovy-sandbox">8. Security Hardening &amp; Groovy Sandbox</h2>
+<figure data-file="diagram-05.png" data-marker="FIGURE 5 PNG"><a href="../../assets/jenkins-enterprise-guide/diagram-05.png"><img alt="Security Hardening &amp; Groovy Sandbox (flow diagram). Shows Jenkins Controller Hardening Posture; Run Container as Non-Root (UID 1000); Strict Groovy Script Sandbox (Block System.exit); Automatic Secret Masking in Build Logs." loading="lazy" src="../../assets/jenkins-enterprise-guide/diagram-05.png"/></a><figcaption><p data-caption="">Figure 5. Security Hardening &amp; Groovy Sandbox (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/jenkins-enterprise-guide/diagram-05.png">Download diagram-05.png</a><details><summary>Alt text</summary><p>Security Hardening &amp; Groovy Sandbox (flow diagram). Shows Jenkins Controller Hardening Posture; Run Container as Non-Root (UID 1000); Strict Groovy Script Sandbox (Block System.exit); Automatic Secret Masking in Build Logs.</p></details></div></figcaption></figure>
+
+<h3>Critical Security Guardrails</h3>
+<ol>
+<li><strong>Never Approve Arbitrary In-Process Scripts:</strong> Run all pipelines inside the <strong>Groovy Sandbox</strong>. Scripts requesting approval for <code>java.lang.System.exit</code> or raw filesystem access must be immediately rejected.</li>
+<li><strong>Agent-to-Controller Security Subsystem:</strong> Ensure the Master/Agent access control subsystem is enabled. This blocks compromised worker agents from reading credentials or sensitive configuration files directly from the controller's disk.</li>
+<li><strong>Dedicated GitHub App Credentials:</strong> Replace human personal access tokens (PATs) with a dedicated <strong>GitHub App</strong> featuring scoped repository permissions and short-lived tokens.</li>
+</ol>
+<h2 id="section-10-9-complete-production-pipeline-breakdown">9. Complete Production Pipeline Breakdown</h2>
+<p>Below is a complete enterprise declarative pipeline incorporating multi-container build pods, quality gates, security scans, and clean Slack notifications.</p>
+<pre><code class="language-groovy">pipeline {
+    agent {
+        kubernetes {
+            yaml '''
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    tier: jenkins-agent
+spec:
+  containers:
+  - name: build-tools
+    image: maven:3.9-eclipse-temurin-17
+    command: ['sleep', '99d']
+  - name: security-tools
+    image: aquasec/trivy:0.48.0
+    command: ['sleep', '99d']
+  - name: docker-builder
+    image: gcr.io/kaniko-project/executor:debug
+    command: ['sleep', '99d']
+'''
+        }
+    }
+    
+    environment {
+        APP_NAME    = 'order-processing'
+        IMAGE_TAG   = "${env.BUILD_NUMBER}-${env.GIT_COMMIT.take(7)}"
+        REGISTRY    = "registry.company.internal"
+    }
+
+    stages {
+        stage('Quality &amp; Unit Tests') {
+            steps {
+                container('build-tools') {
+                    sh 'mvn clean test'
+                }
+            }
+            post {
+                always {
+                    junit '**/target/surefire-reports/*.xml'
+                }
+            }
+        }
+
+        stage('Security Vulnerability Scan') {
+            steps {
+                container('security-tools') {
+                    sh 'trivy fs --exit-code 1 --severity CRITICAL .'
+                }
+            }
+        }
+
+        stage('Containerize (Kaniko)') {
+            steps {
+                container('docker-builder') {
+                    sh """
+                    /kaniko/executor \
+                      --context=dir://. \
+                      --destination=${REGISTRY}/${APP_NAME}:${IMAGE_TAG} \
+                      --cache=true
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        failure {
+            slackSend channel: '#alerts-ci', color: 'danger', message: "🚨 Build Failed: ${env.JOB_NAME} #${env.BUILD_NUMBER}"
+        }
+        success {
+            slackSend channel: '#alerts-ci', color: 'good', message: "✅ Build Succeeded: ${env.JOB_NAME} #${env.BUILD_NUMBER}"
+        }
+    }
+}
+</code></pre>
+<h2 id="section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</h2>
+<p>Test Jenkins Configuration as Code and Shared Library compilation locally using Docker Compose.</p>
+<h3>Step 1: Lab Architecture (<code>docker-compose.yml</code>)</h3>
+<pre><code class="language-yaml">version: '3.8'
+
+services:
+  jenkins-controller:
+    image: jenkins/jenkins:lts-jdk17
+    user: root
+    ports:
+      - "8080:8080"
+      - "50000:50000"
+    environment:
+      - CASC_JENKINS_CONFIG=/var/jenkins_home/casc_configs/jenkins.yaml
+      - JAVA_OPTS=-Djenkins.install.runSetupWizard=false
+    volumes:
+      - ./casc_configs:/var/jenkins_home/casc_configs
+      - jenkins-data:/var/jenkins_home
+
+volumes:
+  jenkins-data:
+</code></pre>
+<h3>Step 2: Create JCasC Manifest (<code>casc_configs/jenkins.yaml</code>)</h3>
+<pre><code class="language-yaml">jenkins:
+  systemMessage: "LOCAL LAB JENKINS CONTROLLER (AUTOMATED VIA JCASC)"
+  numExecutors: 2
+  mode: NORMAL
+
+security:
+  queueItemAuthenticator:
+    authenticators:
+      - global:
+          strategy: triggeringUsersAuthorizationStrategy
+
+unclassified:
+  location:
+    url: "http://localhost:8080/"
+</code></pre>
+<h3>Step 3: Launch and Verify</h3>
+<pre><code class="language-bash"># 1. Start controller (Skips setup wizard automatically!)
+docker compose up -d
+
+# 2. Open browser to http://localhost:8080
+# Notice that Jenkins is instantly live, configured, and ready with zero setup clicks!
+
+# 3. View automated startup logs
+docker compose logs -f jenkins-controller
+</code></pre>
+<h3>Step 4: Cleanup</h3>
+<pre><code class="language-bash">docker compose down -v
+</code></pre>
+<h2 id="section-12-11-advanced-flow-control-parallel-matrix">11. Advanced Flow Control: Parallel &amp; Matrix</h2>
+<p>Accelerate build suites by distributing tasks concurrently across multiple worker pods:</p>
+<pre><code class="language-groovy">stage('Parallel Testing Suite') {
+    parallel {
+        stage('Unit Tests') {
+            steps {
+                sh 'mvn test -Dtest=*UnitTest'
+            }
+        }
+        stage('Integration Tests') {
+            steps {
+                sh 'mvn test -Dtest=*IntegrationTest'
+            }
+        }
+        stage('Frontend E2E Tests') {
+            steps {
+                sh 'npm run test:e2e'
+            }
+        }
+    }
+}
+</code></pre>
+<h2 id="section-13-12-secrets-management-vault-integration">12. Secrets Management &amp; Vault Integration</h2>
+<p>Never write passwords or tokens inside pipelines. Inject credentials securely at runtime:</p>
+<pre><code class="language-groovy">steps {
+    withCredentials([usernamePassword(credentialsId: 'database-credentials', 
+                                     usernameVariable: 'DB_USER', 
+                                     passwordVariable: 'DB_PASS')]) {
+        // Jenkins automatically masks $DB_PASS in console output with ****
+        sh './run-migrations.sh --user=$DB_USER --password=$DB_PASS'
+    }
+}
+</code></pre>
+<p>For enterprise teams running <strong>HashiCorp Vault</strong>, use the official Vault plugin to dynamically generate short-lived credentials that expire immediately after the build finishes.</p>
+<h2 id="section-14-13-multibranch-pipelines-webhook-governance">13. Multibranch Pipelines &amp; Webhook Governance</h2>
+<p>Instead of creating individual jobs manually, use the <strong>GitHub Branch Source</strong> plugin to discover repositories and branches dynamically:</p>
+<figure data-file="diagram-06.png" data-marker="FIGURE 6 PNG"><a href="../../assets/jenkins-enterprise-guide/diagram-06.png"><img alt="Multibranch Pipelines &amp; Webhook Governance (flow diagram). Shows Developer Pushes Branch / Pull Request; GitHub / GitLab; Jenkins Controller; Multibranch Engine: Automatically creates job &amp; runs Jenkinsfile." loading="lazy" src="../../assets/jenkins-enterprise-guide/diagram-06.png"/></a><figcaption><p data-caption="">Figure 6. Multibranch Pipelines &amp; Webhook Governance (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/jenkins-enterprise-guide/diagram-06.png">Download diagram-06.png</a><details><summary>Alt text</summary><p>Multibranch Pipelines &amp; Webhook Governance (flow diagram). Shows Developer Pushes Branch / Pull Request; GitHub / GitLab; Jenkins Controller; Multibranch Engine: Automatically creates job &amp; runs Jenkinsfile.</p></details></div></figcaption></figure>
+
+<h2 id="section-15-14-testing-code-quality-governance">14. Testing &amp; Code Quality Governance</h2>
+<p>Integrate quality gates that halt the build if code fails quality, security, or coverage checks:</p>
+<pre><code class="language-groovy">stage('SonarQube Quality Gate') {
+    steps {
+        withSonarQubeEnv('Enterprise-SonarQube') {
+            sh 'mvn sonar:sonar'
+        }
+        timeout(time: 5, unit: 'MINUTES') {
+            // Suspends pipeline until SonarQube webhook confirms gate status
+            waitForQualityGate abortPipeline: true
+        }
+    }
+}
+</code></pre>
+<h2 id="section-16-15-ephemeral-kubernetes-build-pods-deep-dive">15. Ephemeral Kubernetes Build Pods Deep Dive</h2>
+<p>Running builds inside Kubernetes containers guarantees:</p>
+<ul>
+<li><strong>Zero Port Collisions:</strong> Every build gets its own network namespace.</li>
+<li><strong>Rootless Builds:</strong> Build containers run without privileged Docker-in-Docker (DinD) permissions by using rootless container builders like <strong>Kaniko</strong> or <strong>Buildah</strong>.</li>
+<li><strong>Shared Volume Caching:</strong> Mount high-speed PVCs to <code>/root/.m2</code> or <code>/root/.npm</code> to prevent re-downloading dependencies on every run.</li>
+</ul>
+<h2 id="section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</h2>
+<figure data-file="diagram-07.png" data-marker="FIGURE 7 PNG"><a href="../../assets/jenkins-enterprise-guide/diagram-07.png"><img alt="Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Jenkins CI Incident; Fix: Add @NonCPS to method or avoid non-serializable objects; Fix: Tune JVM heap to 8GB, allocate G1GC, set executors to 0; Fix: Verify JNLP port 50000 connectivity; check K8s pod quotas." loading="lazy" src="../../assets/jenkins-enterprise-guide/diagram-07.png"/></a><figcaption><p data-caption="">Figure 7. Troubleshooting &amp; Incident Response Runbook (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/jenkins-enterprise-guide/diagram-07.png">Download diagram-07.png</a><details><summary>Alt text</summary><p>Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Jenkins CI Incident; Fix: Add @NonCPS to method or avoid non-serializable objects; Fix: Tune JVM heap to 8GB, allocate G1GC, set executors to 0; Fix: Verify JNLP port 50000 connectivity; check K8s pod quotas.</p></details></div></figcaption></figure>
+
+<h2 id="section-18-17-high-performance-jvm-tuning-scale">17. High Performance, JVM Tuning &amp; Scale</h2>
+<p>When scaling a Jenkins controller to manage 500+ active builds:</p>
+<pre><code class="language-bash"># Recommended Enterprise JVM Flags for Jenkins Controller
+JAVA_OPTS="-Xms8g -Xmx8g -XX:+UseG1GC -XX:+ExplicitGCInvokesConcurrent \
+           -XX:+AlwaysPreTouch -XX:+UseStringDeduplication \
+           -Djenkins.install.runSetupWizard=false"
+</code></pre>
+<ul>
+<li><strong><code>-XX:+UseG1GC</code>:</strong> Eliminates long "Stop-the-World" garbage collection pauses.</li>
+<li><strong>Artifact Archiving to AWS S3:</strong> Offload heavy build artifacts (<code>.war</code>, <code>.jar</code>, <code>.iso</code>) off the local disk directly into S3 using the <strong>Artifact Manager on S3</strong> plugin.</li>
+</ul>
+<h2 id="section-19-18-architectural-comparison-jenkins-vs-modern-ci-cd">18. Architectural Comparison: Jenkins vs. Modern CI/CD</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>ATTRIBUTE</th>
+<th>ENTERPRISE JENKINS (JCasC)</th>
+<th>GITHUB ACTIONS</th>
+<th>ARGO WORKFLOWS / TEKTON</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ecosystem Maturity</td>
+<td><strong>Massive</strong> (2,000+ plugins)</td>
+<td>High (Rapidly growing)</td>
+<td>Cloud-native niche</td>
+</tr>
+<tr>
+<td>Self-Hosted Control</td>
+<td><strong>Complete</strong> (Air-gapped)</td>
+<td>Hybrid (Runner self-hosted)</td>
+<td>100% Kubernetes</td>
+</tr>
+<tr>
+<td>Governance Model</td>
+<td>Central Shared Libraries</td>
+<td>Composite Actions / Reusable</td>
+<td>OCI Tasks / Templates</td>
+</tr>
+<tr>
+<td>Infrastructure Cost</td>
+<td>Low (Elastic K8s nodes)</td>
+<td>Moderate (SaaS Action mins)</td>
+<td>Extremely Low</td>
+</tr>
+<tr>
+<td>Complexity</td>
+<td>High if unmanaged</td>
+<td>Low</td>
+<td>Moderate</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Anti-Pattern</th>
+<th style="text-align:left">Operational Risk</th>
+<th style="text-align:left">Architectural Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Executing Builds on Controller</strong></td>
+<td style="text-align:left">Triggers Controller JVM crashes; halts CI for all teams.</td>
+<td style="text-align:left">Set <code>numExecutors: 0</code> on Controller; use Kubernetes build pods.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Monolithic 400-Line Jenkinsfiles</strong></td>
+<td style="text-align:left">Impossible to maintain; zero governance across teams.</td>
+<td style="text-align:left">Migrate pipeline logic to a centralized <strong>Jenkins Shared Library</strong>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Using Docker-in-Docker with Privileged Mode</strong></td>
+<td style="text-align:left">Severe container breakout security risk on worker nodes.</td>
+<td style="text-align:left">Use rootless builders like <strong>Kaniko</strong> or <strong>Buildah</strong>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Pipelines Missing Timeouts</strong></td>
+<td style="text-align:left">Zombie tasks run forever, exhausting cluster build slots.</td>
+<td style="text-align:left">Always declare <code>options { timeout(time: 1, unit: 'HOURS') }</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Hardcoding Credentials in Scripts</strong></td>
+<td style="text-align:left">Security credentials leaked to Git or console logs.</td>
+<td style="text-align:left">Inject secrets strictly via <code>withCredentials()</code> blocks.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</h2>
+<p>Before approving Jenkins infrastructure for production enterprise workloads:</p>
+<h3>1. Controller Hygiene &amp; JCasC</h3>
+<ul>
+<li>[ ] Controller configuration is 100% automated via <code>jenkins.yaml</code> (JCasC).</li>
+<li>[ ] Number of executors on the Controller is explicitly set to <code>0</code>.</li>
+<li>[ ] JVM garbage collection runs with G1GC flags and sized heap (<code>-Xms8g -Xmx8g</code>).</li>
+</ul>
+<h3>2. Compute Plane &amp; Ephemeral Agents</h3>
+<ul>
+<li>[ ] All build agents run as ephemeral Kubernetes Pods, destroyed upon build completion.</li>
+<li>[ ] Build containers run without privileged security contexts (using Kaniko for images).</li>
+<li>[ ] Persistent Volume Claims (PVC) cache build dependencies (<code>.m2</code>, <code>.npm</code>).</li>
+</ul>
+<h3>3. Pipeline Governance &amp; Shared Libraries</h3>
+<ul>
+<li>[ ] Microservices utilize centralized Jenkins Shared Libraries instead of custom scripts.</li>
+<li>[ ] Shared Library modifications undergo automated testing with <code>JenkinsPipelineUnit</code>.</li>
+<li>[ ] All pipelines declare global <code>timeout()</code> and <code>buildDiscarder()</code> options.</li>
+</ul>
+<h3>4. Security &amp; Access Control</h3>
+<ul>
+<li>[ ] Role-Based Authorization Strategy is enforced; zero anonymous or unauthenticated access.</li>
+<li>[ ] Groovy Sandbox is strictly enforced across all pipeline runs.</li>
+<li>[ ] Secrets are injected via <code>withCredentials()</code> or HashiCorp Vault with masking enabled.</li>
+</ul>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

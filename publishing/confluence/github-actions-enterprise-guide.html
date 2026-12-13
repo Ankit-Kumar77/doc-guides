@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GitHub Actions Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../GITHUB_ACTIONS_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">GitHub Actions Enterprise Guide</h1>
+    
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-executive-overview">1. Executive Overview</a></li><li><a href="#section-3-2-architecture-core-concepts">2. Architecture &amp; Core Concepts</a></li><li><a href="#section-4-3-runner-topologies-cloud-vs-self-hosted-vs-arc">3. Runner Topologies: Cloud vs. Self-Hosted vs. ARC</a></li><li><a href="#section-5-4-workflow-syntax-variable-scopes">4. Workflow Syntax &amp; Variable Scopes</a></li><li><a href="#section-6-5-custom-actions-composite-vs-docker-vs-javascript">5. Custom Actions: Composite vs. Docker vs. JavaScript</a></li><li><a href="#section-7-6-reusable-workflows-workflow-call">6. Reusable Workflows (workflow_call)</a></li><li><a href="#section-8-7-secrets-management-oidc-passwordless-cloud-authentication">7. Secrets Management &amp; OIDC Passwordless Cloud Authentication</a></li><li><a href="#section-9-8-security-hardening-supply-chain-security">8. Security Hardening &amp; Supply Chain Security</a></li><li><a href="#section-10-9-complete-production-end-to-end-workflow">9. Complete Production End-to-End Workflow</a></li><li><a href="#section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</a></li><li><a href="#section-12-11-matrix-builds-dynamic-topologies">11. Matrix Builds &amp; Dynamic Topologies</a></li><li><a href="#section-13-12-caching-strategies-github-actions-cache-gha">12. Caching Strategies &amp; GitHub Actions Cache (GHA)</a></li><li><a href="#section-14-13-artifacts-release-engineering">13. Artifacts &amp; Release Engineering</a></li><li><a href="#section-15-14-enterprise-governance-policies-rulesets">14. Enterprise Governance, Policies &amp; Rulesets</a></li><li><a href="#section-16-15-ephemeral-arc-actions-runner-controller-on-kubernetes">15. Ephemeral ARC (Actions Runner Controller) on Kubernetes</a></li><li><a href="#section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</a></li><li><a href="#section-18-17-cost-optimization-concurrency">17. Cost Optimization &amp; Concurrency</a></li><li><a href="#section-19-18-architectural-comparison-gha-vs-jenkins-vs-gitlab-ci">18. Architectural Comparison: GHA vs. Jenkins vs. GitLab CI</a></li><li><a href="#section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</a></li><li><a href="#section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</a></li></ol></details>
+    <article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform Engineers, SREs, DevOps Architects, Security Operations, Software Leads</li>
+<li><strong>Target Engine</strong> — GitHub Actions (Cloud &amp; GitHub Enterprise Server / Actions Runner Controller ARC v2)</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / CI/CD Automation</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>GitHub Actions is a cloud-native, event-driven workflow automation platform tightly integrated into the GitHub ecosystem. Modern enterprise usage has transitioned past simple single-file scripts to <strong>Reusable Workflows</strong>, <strong>OpenID Connect (OIDC)</strong> passwordless cloud authentication, and <strong>Actions Runner Controller (ARC)</strong> for auto-scaling ephemeral Kubernetes compute, eliminating long-lived credentials and billable minute waste.</p>
+<h2 id="section-2-1-executive-overview">1. Executive Overview</h2>
+<h3>The Legacy CI/CD Fragmentation Crisis</h3>
+<p>Prior to GitHub Actions, organizations relied on disconnected third-party CI/CD servers (Jenkins, TeamCity, Travis CI). This introduced severe operational friction:</p>
+<ol>
+<li><strong>Context Switching &amp; Webhook Fragility:</strong> Developers pushed code to GitHub, waited for external webhooks to fire, and switched between multiple tabs and credential portals to view build logs.</li>
+<li><strong>Static Runner Waste:</strong> Dedicated virtual machines sat idle overnight, consuming cloud compute costs, while choking during peak release windows.</li>
+<li><strong>Permanent Credential Vulnerabilities:</strong> Connecting external CI tools to cloud providers required generating long-lived, high-privilege IAM access keys (<code>AKIA...</code>) stored in static secret vaults—a prime target for supply-chain attacks.</li>
+</ol>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/github-actions-enterprise-guide/diagram-01.png"><img alt="The Legacy CI/CD Fragmentation Crisis (flow diagram). Shows Legacy Fragmented CI/CD Model; GitHub Repository; External CI Server (Jenkins / TeamCity); Static VMs (Idle Waste / Dirty State)." loading="lazy" src="../../assets/github-actions-enterprise-guide/diagram-01.png"/></a><figcaption><p data-caption="">Figure 1. The Legacy CI/CD Fragmentation Crisis (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/github-actions-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The Legacy CI/CD Fragmentation Crisis (flow diagram). Shows Legacy Fragmented CI/CD Model; GitHub Repository; External CI Server (Jenkins / TeamCity); Static VMs (Idle Waste / Dirty State).</p></details></div></figcaption></figure>
+
+<h3>Core Problems Solved by GitHub Actions</h3>
+<ul>
+<li><strong>Single Pane of Glass:</strong> Code, pull request reviews, automated tests, security scans, and deployment environments live together inside GitHub.</li>
+<li><strong>Event-Driven Execution:</strong> Workflows can trigger on 35+ native events (e.g., <code>pull_request</code>, <code>push</code>, <code>release</code>, <code>issues</code>, <code>workflow_dispatch</code>, <code>schedule</code>).</li>
+<li><strong>Zero-Trust Identity with OIDC:</strong> Authenticates directly to AWS, Azure, and Google Cloud using cryptographic JWT exchange, eliminating static API keys.</li>
+<li><strong>Supply-Chain Security:</strong> Native support for signed commits, secret scanning, Dependabot alerts, and immutable SHA pinning.</li>
+</ul>
+<h2 id="section-3-2-architecture-core-concepts">2. Architecture &amp; Core Concepts</h2>
+<p>Understanding the relationship between events, workflows, jobs, and steps is foundational:</p>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/github-actions-enterprise-guide/diagram-02.png"><img alt="Architecture &amp; Core Concepts (flow diagram). Shows 1. GitHub Event (e.g., Pull Request Opened); 2. Workflow (.github/workflows/deploy.yml); Workflow Execution Engine; Job A: Unit Tests (runs-on: ubuntu-latest)." loading="lazy" src="../../assets/github-actions-enterprise-guide/diagram-02.png"/></a><figcaption><p data-caption="">Figure 2. Architecture &amp; Core Concepts (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/github-actions-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Architecture &amp; Core Concepts (flow diagram). Shows 1. GitHub Event (e.g., Pull Request Opened); 2. Workflow (.github/workflows/deploy.yml); Workflow Execution Engine; Job A: Unit Tests (runs-on: ubuntu-latest).</p></details></div></figcaption></figure>
+
+<h3>Core Definitions</h3>
+<ul>
+<li><strong>Workflow:</strong> An automated configurable process defined in YAML under <code>.github/workflows/</code>.</li>
+<li><strong>Event:</strong> A specific activity that triggers a workflow (e.g., <code>pull_request: types: [opened, synchronize]</code>).</li>
+<li><strong>Job:</strong> A set of steps executed on the <strong>same runner</strong>. By default, jobs execute <strong>in parallel</strong> unless decoupled via <code>needs: [job_name]</code>.</li>
+<li><strong>Step:</strong> An individual task (either a shell command <code>run:</code> or an action <code>uses:</code>). Steps run sequentially within a job.</li>
+<li><strong>Runner:</strong> An operating system instance (GitHub-hosted VM or self-hosted container) equipped with the Actions runner daemon.</li>
+</ul>
+<h2 id="section-4-3-runner-topologies-cloud-vs-self-hosted-vs-arc">3. Runner Topologies: Cloud vs. Self-Hosted vs. ARC</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>RUNNER TYPE</th>
+<th>HOSTING &amp; MANAGEMENT</th>
+<th>BEST USE CASES</th>
+<th>TRADE-OFFS</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>GitHub-Hosted</strong></td>
+<td>Fully managed by GitHub</td>
+<td>Standard open-source and</td>
+<td>Billable minutes;</td>
+</tr>
+<tr>
+<td>(Ubuntu/Win/macOS)</td>
+<td>(Clean VM per job)</td>
+<td>public cloud workloads</td>
+<td>static hardware caps</td>
+</tr>
+<tr>
+<td><strong>Self-Hosted VM</strong></td>
+<td>Manually managed EC2/VMs</td>
+<td>Legacy on-prem network VPNs</td>
+<td>Security risks; dirty workspace leftovers</td>
+</tr>
+<tr>
+<td><strong>Actions Runner</strong></td>
+<td>Ephemeral Kubernetes Pods</td>
+<td><strong>Enterprise Standard:</strong></td>
+<td>Requires Kubernetes</td>
+</tr>
+<tr>
+<td><strong>Controller (ARC)</strong></td>
+<td>managed via K8s Operator</td>
+<td>Auto-scaling, secure, cheap</td>
+<td>cluster management</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-5-4-workflow-syntax-variable-scopes">4. Workflow Syntax &amp; Variable Scopes</h2>
+<p>GitHub Actions evaluates context variables using the <code>${{ &lt;expression&gt; }}</code> syntax.</p>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/github-actions-enterprise-guide/diagram-03.png"><img alt="Workflow Syntax &amp; Variable Scopes (flow diagram). Shows 1. Workflow env: Global (All Jobs); 2. Job env: Specific to Runner; 3. Step env: Specific to Task." loading="lazy" src="../../assets/github-actions-enterprise-guide/diagram-03.png"/></a><figcaption><p data-caption="">Figure 3. Workflow Syntax &amp; Variable Scopes (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/github-actions-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>Workflow Syntax &amp; Variable Scopes (flow diagram). Shows 1. Workflow env: Global (All Jobs); 2. Job env: Specific to Runner; 3. Step env: Specific to Task.</p></details></div></figcaption></figure>
+
+<h3>Variable Precedence &amp; Contexts</h3>
+<ul>
+<li><code>github.*</code>: Metadata about the triggering event (e.g., <code>${{ github.actor }}</code>, <code>${{ github.sha }}</code>, <code>${{ github.ref }}</code>).</li>
+<li><code>env.*</code>: Custom environment variables defined at workflow, job, or step level.</li>
+<li><code>secrets.*</code>: Encrypted credentials defined at repository, environment, or organization level.</li>
+<li><code>steps.&lt;step_id&gt;.outputs.*</code>: Data emitted by a preceding step.</li>
+</ul>
+<h2 id="section-6-5-custom-actions-composite-vs-docker-vs-javascript">5. Custom Actions: Composite vs. Docker vs. JavaScript</h2>
+<p>When standard steps repeat across multiple workflows, package them into a Custom Action:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>TYPE</th>
+<th>IMPLEMENTATION</th>
+<th>ADVANTAGES</th>
+<th>DISADVANTAGES</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Composite</strong></td>
+<td>Pure YAML combining shell</td>
+<td>Fastest to write; zero</td>
+<td>Cannot perform deep</td>
+</tr>
+<tr>
+<td><em>(Recommended)</em></td>
+<td>scripts and other actions</td>
+<td>compilation overhead</td>
+<td>Node.js API logic</td>
+</tr>
+<tr>
+<td><strong>JavaScript / TS</strong></td>
+<td>Node.js compiled with NCC (<code>@actions/core</code>, <code>@actions/exec</code>)</td>
+<td>Fast startup; rich NPM ecosystem; runs natively on runner</td>
+<td>Requires build step (<code>dist/index.js</code>)</td>
+</tr>
+<tr>
+<td><strong>Docker Container</strong></td>
+<td>Dockerfile executed at runtime</td>
+<td>Complete OS isolation; custom binary dependencies</td>
+<td>Slow startup (must pull/build container</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Composite Action Blueprint (<code>action.yml</code>)</h3>
+<pre><code class="language-yaml"># .github/actions/setup-backend/action.yml
+name: "Setup Backend Environment"
+description: "Installs Go, caches modules, and sets up linters"
+
+inputs:
+  go-version:
+    description: "Target Golang version"
+    required: false
+    default: "1.22"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: true
+
+    - name: Install GolangCI-Lint
+      run: |
+        curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.56.2
+      shell: bash
+</code></pre>
+<h2 id="section-7-6-reusable-workflows-workflow-call">6. Reusable Workflows (<code>workflow_call</code>)</h2>
+<p>Reusable Workflows enable platform engineering teams to maintain a single golden CI/CD pipeline in a central repository, which application teams invoke with a few lines of YAML.</p>
+<figure data-file="diagram-04.png" data-marker="FIGURE 4 PNG"><a href="../../assets/github-actions-enterprise-guide/diagram-04.png"><img alt="Reusable Workflows (workflow_call) (flow diagram). Shows Application Repo\n(.github/workflows/ci.yml); Platform Repo\n(.github/workflows/reusable-build.yml); Standardized Execution:\n- Snyk Scan\n- SonarCloud Gate\n- Docker Buildx\n- OIDC Deploy." loading="lazy" src="../../assets/github-actions-enterprise-guide/diagram-04.png"/></a><figcaption><p data-caption="">Figure 4. Reusable Workflows (workflow_call) (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/github-actions-enterprise-guide/diagram-04.png">Download diagram-04.png</a><details><summary>Alt text</summary><p>Reusable Workflows (workflow_call) (flow diagram). Shows Application Repo\n(.github/workflows/ci.yml); Platform Repo\n(.github/workflows/reusable-build.yml); Standardized Execution:\n- Snyk Scan\n- SonarCloud Gate\n- Docker Buildx\n- OIDC Deploy.</p></details></div></figcaption></figure>
+
+<h3>1. The Caller Workflow (<code>app-repo/.github/workflows/ci.yml</code>)</h3>
+<pre><code class="language-yaml">name: Application CI/CD
+on:
+  push:
+    branches: [main]
+
+jobs:
+  call-enterprise-pipeline:
+    uses: company-org/shared-workflows/.github/workflows/standard-pipeline.yml@v2.4.0
+    with:
+      app-name: "payment-service"
+      environment: "production"
+    secrets:
+      AWS_ROLE_ARN: ${{ secrets.PROD_AWS_ROLE_ARN }}
+</code></pre>
+<h3>2. The Called Reusable Workflow (<code>shared-workflows/.github/workflows/standard-pipeline.yml</code>)</h3>
+<pre><code class="language-yaml">name: Standard Enterprise Pipeline
+on:
+  workflow_call:
+    inputs:
+      app-name:
+        required: true
+        type: string
+      environment:
+        required: true
+        type: string
+    secrets:
+      AWS_ROLE_ARN:
+        required: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Application
+        run: echo "Compiling ${{ inputs.app-name }} for ${{ inputs.environment }}"
+</code></pre>
+<h2 id="section-8-7-secrets-management-oidc-passwordless-cloud-authentication">7. Secrets Management &amp; OIDC Passwordless Cloud Authentication</h2>
+<p>Hardcoding static AWS Access Keys (<code>AWS_ACCESS_KEY_ID</code> / <code>AWS_SECRET_ACCESS_KEY</code>) in GitHub Secrets is an outdated security failure mode.</p>
+<p><strong>OpenID Connect (OIDC)</strong> allows GitHub Actions to assume IAM roles dynamically via cryptographic JSON Web Tokens (JWT).</p>
+<figure data-file="diagram-05.png" data-marker="FIGURE 5 PNG"><a href="../../assets/github-actions-enterprise-guide/diagram-05.png"><img alt="Secrets Management &amp; OIDC Passwordless Cloud Authentication (sequence)" loading="lazy" src="../../assets/github-actions-enterprise-guide/diagram-05.png"/></a><figcaption><p data-caption="">Figure 5. Secrets Management &amp; OIDC Passwordless Cloud Authentication (sequence).</p><div class="image-meta"><a download="" href="../../assets/github-actions-enterprise-guide/diagram-05.png">Download diagram-05.png</a><details><summary>Alt text</summary><p>Secrets Management &amp; OIDC Passwordless Cloud Authentication (sequence)</p></details></div></figcaption></figure>
+
+<h3>AWS IAM Trust Policy</h3>
+<pre><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+        },
+        "StringLike": {
+          "token.actions.githubusercontent.com:sub": "repo:company-org/payment-service:ref:refs/heads/main"
+        }
+      }
+    }
+  ]
+}
+</code></pre>
+<h2 id="section-9-8-security-hardening-supply-chain-security">8. Security Hardening &amp; Supply Chain Security</h2>
+<p>The GitHub Actions runner is an execution perimeter. A compromised action can exfiltrate entire source repositories.</p>
+<figure data-file="diagram-06.png" data-marker="FIGURE 6 PNG"><a href="../../assets/github-actions-enterprise-guide/diagram-06.png"><img alt="Security Hardening &amp; Supply Chain Security (flow diagram). Shows Enterprise Actions Hardening Posture; 1. Pin Actions to Immutable Full Commit SHA\n(e.g., actions/checkout@b4ffde65f...); 2. Enforce Least-Privilege permissions: block\n(contents: read, id-token: write); 3. Neutralize Script Injection Attacks\n(Pass untrusted inputs via env variables, NOT ${{ }})." loading="lazy" src="../../assets/github-actions-enterprise-guide/diagram-06.png"/></a><figcaption><p data-caption="">Figure 6. Security Hardening &amp; Supply Chain Security (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/github-actions-enterprise-guide/diagram-06.png">Download diagram-06.png</a><details><summary>Alt text</summary><p>Security Hardening &amp; Supply Chain Security (flow diagram). Shows Enterprise Actions Hardening Posture; 1. Pin Actions to Immutable Full Commit SHA\n(e.g., actions/checkout@b4ffde65f...); 2. Enforce Least-Privilege permissions: block\n(contents: read, id-token: write); 3. Neutralize Script Injection Attacks\n(Pass untrusted inputs via env variables, NOT ${{ }}).</p></details></div></figcaption></figure>
+
+<h3>Preventing Script Injection Attacks</h3>
+<p>Never insert untrusted user input directly into inline shell scripts:</p>
+<pre><code class="language-yaml"># ❌ VULNERABLE: Direct expression interpolation in bash
+- name: Log Issue Title
+  run: echo "Issue title is: ${{ github.event.issue.title }}"
+  # An attacker naming an issue: "Test `rm -rf /`" executes arbitrary code!
+
+# ✅ SECURE: Pass through environment variables
+- name: Log Issue Title Safely
+  env:
+    ISSUE_TITLE: ${{ github.event.issue.title }}
+  run: echo "Issue title is: ${ISSUE_TITLE}"
+</code></pre>
+<h2 id="section-10-9-complete-production-end-to-end-workflow">9. Complete Production End-to-End Workflow</h2>
+<p>Below is a complete, production-hardened pipeline implementing least privilege, OIDC authentication, Docker Buildx caching, and Slack alerts.</p>
+<pre><code class="language-yaml">name: "Production Delivery Pipeline"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# 1. Least Privilege Permissions
+permissions:
+  contents: read
+  id-token: write       # Required for OIDC AWS authentication
+  pull-requests: write
+
+# 2. Concurrency Control: Cancels in-flight PR builds on new commit
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: "Unit &amp; Security Testing"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+
+      - name: Setup Node.js Runtime
+        uses: actions/setup-node@60edb5dd545a775178f525247059d6428249dc18 # v4.0.2
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: Install &amp; Test
+        run: |
+          npm ci
+          npm test -- --coverage
+
+  build-and-push:
+    name: "Container Build &amp; Push"
+    needs: [test]
+    if: github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f95db51fddba0c2d1ec667646a06c2ce06100226 # v3.0.0
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@e3ddf4a3c99b037d62695f2bc55013a25da9402c # v4.0.2
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-prod-ecr-role
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@062b18b96a7aff071d4dc91bc00c4c1a7945b076 # v2.0.1
+
+      - name: Build, Tag, and Push Container Image
+        uses: docker/build-push-action@4a13e500e05cf64e737b5498269c0266adfb6029 # v5.1.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.login-ecr.outputs.registry }}/payment-service:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+</code></pre>
+<h2 id="section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</h2>
+<p>You can test GitHub Actions workflows locally on your workstation without committing to GitHub using <strong><code>act</code></strong> (Docker-based execution).</p>
+<h3>Step 1: Install <code>act</code> and Prepare Local Repository</h3>
+<pre><code class="language-bash"># Install act on MacOS/Linux
+curl https://raw.githubusercontent.com/nektos/act/master/install.sh | sudo bash
+
+# Create directory structure
+mkdir -p .github/workflows
+</code></pre>
+<h3>Step 2: Create a Local Test Workflow (<code>.github/workflows/local-lab.yml</code>)</h3>
+<pre><code class="language-yaml">name: Local Lab Workflow
+on: [push]
+
+jobs:
+  run-diagnostics:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Workspace
+        uses: actions/checkout@v4
+
+      - name: Display Runner Telemetry
+        run: |
+          echo "=== RUNNER SYSTEM TELEMETRY ==="
+          echo "Kernel: $(uname -a)"
+          echo "Current Path: $(pwd)"
+          echo "Triggering Event: ${{ github.event_name }}"
+</code></pre>
+<h3>Step 3: Run the Workflow Locally</h3>
+<pre><code class="language-bash"># Run the workflow inside a standard Docker container simulating an Ubuntu runner
+act push -W .github/workflows/local-lab.yml
+</code></pre>
+<h2 id="section-12-11-matrix-builds-dynamic-topologies">11. Matrix Builds &amp; Dynamic Topologies</h2>
+<p>Test applications across multiple runtimes and OS platforms concurrently:</p>
+<pre><code class="language-yaml">jobs:
+  matrix-test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false       # Continues other OS builds if one fails
+      max-parallel: 4        # Controls simultaneous runner slots
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node-version: [18, 20]
+        exclude:
+          - os: windows-latest
+            node-version: 18
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm test
+</code></pre>
+<h2 id="section-13-12-caching-strategies-github-actions-cache-gha">12. Caching Strategies &amp; GitHub Actions Cache (GHA)</h2>
+<p>Optimize pipeline runtimes by caching dependencies and Docker layers:</p>
+<figure data-file="diagram-07.png" data-marker="FIGURE 7 PNG"><a href="../../assets/github-actions-enterprise-guide/diagram-07.png"><img alt="Caching Strategies &amp; GitHub Actions Cache (GHA) (flow diagram). Shows Workflow Job Starts; Restore Cache in 2s\n(Skip npm install!); Download from npm Registry (45s); Save Cache to GHA Storage." loading="lazy" src="../../assets/github-actions-enterprise-guide/diagram-07.png"/></a><figcaption><p data-caption="">Figure 7. Caching Strategies &amp; GitHub Actions Cache (GHA) (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/github-actions-enterprise-guide/diagram-07.png">Download diagram-07.png</a><details><summary>Alt text</summary><p>Caching Strategies &amp; GitHub Actions Cache (GHA) (flow diagram). Shows Workflow Job Starts; Restore Cache in 2s\n(Skip npm install!); Download from npm Registry (45s); Save Cache to GHA Storage.</p></details></div></figcaption></figure>
+
+<h3>Docker Buildx Cache via <code>type=gha</code></h3>
+<pre><code class="language-yaml">- name: Build Container with GitHub Actions Cache
+  uses: docker/build-push-action@v5
+  with:
+    cache-from: type=gha
+    cache-to: type=gha,mode=max
+</code></pre>
+<p><em>Stores Docker build cache directly inside GitHub's distributed backend, cutting image build times from 8 minutes down to 40 seconds.</em></p>
+<h2 id="section-14-13-artifacts-release-engineering">13. Artifacts &amp; Release Engineering</h2>
+<p>Pass files between jobs and publish semantic releases:</p>
+<pre><code class="language-yaml"># Job 1: Build &amp; Upload Artifact
+- name: Archive Production Build Artifacts
+  uses: actions/upload-artifact@v4
+  with:
+    name: compiled-app
+    path: dist/
+    retention-days: 7
+
+# Job 2: Download Artifact
+- name: Retrieve Build Artifacts
+  uses: actions/download-artifact@v4
+  with:
+    name: compiled-app
+    path: dist/
+</code></pre>
+<h2 id="section-15-14-enterprise-governance-policies-rulesets">14. Enterprise Governance, Policies &amp; Rulesets</h2>
+<p>At the enterprise organization level, platform administrators enforce compliance policies:</p>
+<ol>
+<li><strong>Repository Rulesets:</strong> Require passing specific status checks before code can be merged into <code>main</code>.</li>
+<li><strong>Allowed Actions Policy:</strong> Restrict organization repositories to <strong>only</strong> run actions authored by GitHub or certified marketplace partners.</li>
+<li><strong>Environment Protection Gates:</strong> Enforce manual approval from platform leads before deployments to the <code>production</code> environment proceed.</li>
+</ol>
+<h2 id="section-16-15-ephemeral-arc-actions-runner-controller-on-kubernetes">15. Ephemeral ARC (Actions Runner Controller) on Kubernetes</h2>
+<p><strong>ARC v2</strong> is the cloud-native standard for self-hosted enterprise runners. It deploys runners as <strong>ephemeral Kubernetes Pods</strong> that scale automatically based on the GitHub webhook queue.</p>
+<figure data-file="diagram-08.png" data-marker="FIGURE 8 PNG"><a href="../../assets/github-actions-enterprise-guide/diagram-08.png"><img alt="Ephemeral ARC (Actions Runner Controller) on Kubernetes (flow diagram). Shows GitHub.com / Enterprise Server; Build Queued: runs-on: arc-runner-set; Enterprise Kubernetes Cluster; ARC ScaleSet Controller Daemon." loading="lazy" src="../../assets/github-actions-enterprise-guide/diagram-08.png"/></a><figcaption><p data-caption="">Figure 8. Ephemeral ARC (Actions Runner Controller) on Kubernetes (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/github-actions-enterprise-guide/diagram-08.png">Download diagram-08.png</a><details><summary>Alt text</summary><p>Ephemeral ARC (Actions Runner Controller) on Kubernetes (flow diagram). Shows GitHub.com / Enterprise Server; Build Queued: runs-on: arc-runner-set; Enterprise Kubernetes Cluster; ARC ScaleSet Controller Daemon.</p></details></div></figcaption></figure>
+
+<h2 id="section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</h2>
+<figure data-file="diagram-09.png" data-marker="FIGURE 9 PNG"><a href="../../assets/github-actions-enterprise-guide/diagram-09.png"><img alt="Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows GitHub Actions Failure; Fix: Check IAM Trust Policy sub string for branch/repo mismatch; Fix: Use docker image prune or add cleanup steps; Fix: Authenticate API requests with GITHUB_TOKEN." loading="lazy" src="../../assets/github-actions-enterprise-guide/diagram-09.png"/></a><figcaption><p data-caption="">Figure 9. Troubleshooting &amp; Incident Response Runbook (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/github-actions-enterprise-guide/diagram-09.png">Download diagram-09.png</a><details><summary>Alt text</summary><p>Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows GitHub Actions Failure; Fix: Check IAM Trust Policy sub string for branch/repo mismatch; Fix: Use docker image prune or add cleanup steps; Fix: Authenticate API requests with GITHUB_TOKEN.</p></details></div></figcaption></figure>
+
+<h3>Enable Debug Diagnostics in Actions</h3>
+<p>Add repository secret or pass at runtime:</p>
+<ul>
+<li><code>ACTIONS_STEP_DEBUG: true</code> (Prints verbose execution traces for every step).</li>
+<li><code>ACTIONS_RUNNER_DEBUG: true</code> (Prints runner daemon network and environment telemetry).</li>
+</ul>
+<h2 id="section-18-17-cost-optimization-concurrency">17. Cost Optimization &amp; Concurrency</h2>
+<p>Billable minute management is vital for cloud engineering budgets:</p>
+<ul>
+<li><strong>macOS Runners cost 10x</strong> more than Linux runners ($0.08 vs $0.008/min).</li>
+<li><strong>Windows Runners cost 2x</strong> more than Linux ($0.016 vs $0.008/min).</li>
+</ul>
+<h3>The SRE Concurrency Saver</h3>
+<p>Cancel stale, in-progress builds when a developer pushes three commits in rapid succession:</p>
+<pre><code class="language-yaml">concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+</code></pre>
+<p><em>Immediately aborts the previous build, saving hundreds of billable hours per month!</em></p>
+<h2 id="section-19-18-architectural-comparison-gha-vs-jenkins-vs-gitlab-ci">18. Architectural Comparison: GHA vs. Jenkins vs. GitLab CI</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>ATTRIBUTE</th>
+<th>GITHUB ACTIONS</th>
+<th>ENTERPRISE JENKINS</th>
+<th>GITLAB CI</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Maintenance Burden</td>
+<td><strong>Zero (SaaS)</strong> or ARC</td>
+<td>High (Controller/Plugins)</td>
+<td>Moderate (Runners)</td>
+</tr>
+<tr>
+<td>Cloud Auth</td>
+<td><strong>Native OIDC</strong> (Zero keys)</td>
+<td>Requires Vault / Plugins</td>
+<td>Native OIDC</td>
+</tr>
+<tr>
+<td>Security Hardening</td>
+<td>Dependabot + SHA pinning</td>
+<td>Groovy Sandbox</td>
+<td>Standard Runners</td>
+</tr>
+<tr>
+<td>Developer Velocity</td>
+<td><strong>Fastest</strong> (Single portal)</td>
+<td>Moderate</td>
+<td>Fast</td>
+</tr>
+<tr>
+<td>Custom Extensions</td>
+<td>Composite &amp; JS Actions</td>
+<td>Shared Libraries (Groovy)</td>
+<td>CI Components</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Anti-Pattern</th>
+<th style="text-align:left">Operational Risk</th>
+<th style="text-align:left">Architectural Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Pinning Actions to Floating Tags (<code>@v4</code>)</strong></td>
+<td style="text-align:left">Supply-chain compromise; malicious tag overwrite attacks.</td>
+<td style="text-align:left">Pin strictly to full commit SHAs (<code>@b4ffde65f...</code>).</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Storing AWS Keys in Secrets</strong></td>
+<td style="text-align:left">Static credentials can be compromised or exfiltrated.</td>
+<td style="text-align:left">Migrate completely to <strong>OIDC</strong> (<code>aws-actions/configure-aws-credentials</code>).</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Omitting Concurrency Groups</strong></td>
+<td style="text-align:left">Multi-commit pushes waste runner hours and skew test results.</td>
+<td style="text-align:left">Use <code>concurrency: cancel-in-progress: true</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Direct Script Injection</strong></td>
+<td style="text-align:left">Expression inlining <code>${{ github.event... }}</code> allows remote code execution.</td>
+<td style="text-align:left">Always pass untrusted inputs through environment variables.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</h2>
+<p>Before moving any GitHub Actions workflow into enterprise production:</p>
+<h3>1. Security &amp; Identity</h3>
+<ul>
+<li>[ ] Cloud authentication uses <strong>OIDC</strong>; zero permanent access keys stored in Secrets.</li>
+<li>[ ] Workflows declare explicit least-privilege <code>permissions:</code> blocks (<code>contents: read</code>).</li>
+<li>[ ] All third-party actions are pinned to <strong>full commit SHAs</strong> with Dependabot enabled.</li>
+<li>[ ] Untrusted inputs are assigned to environment variables, not interpolated in <code>run:</code> scripts.</li>
+</ul>
+<h3>2. Performance &amp; Cost Optimization</h3>
+<ul>
+<li>[ ] <code>concurrency: cancel-in-progress: true</code> is configured on all branch and PR workflows.</li>
+<li>[ ] Docker builds leverage <code>cache-from: type=gha</code> and <code>cache-to: type=gha,mode=max</code>.</li>
+<li>[ ] Dependency caches (<code>setup-node</code>, <code>setup-go</code>, <code>actions/cache</code>) are verified active.</li>
+</ul>
+<h3>3. Governance &amp; Quality Gates</h3>
+<ul>
+<li>[ ] Workflows deploy through defined <strong>GitHub Environments</strong> with required reviewers enabled.</li>
+<li>[ ] Organization-level repository rulesets enforce passing status checks before merging.</li>
+</ul>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

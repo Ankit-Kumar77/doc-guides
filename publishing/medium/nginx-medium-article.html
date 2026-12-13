@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NGINX in Production: Proxy Paths, Timeouts, and Caching</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../NGINX_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">NGINX in Production: Proxy Paths, Timeouts, and Caching</h1>
+    <p class="lede" id="subtitle">Start with a trailing-slash routing bug, then trace how NGINX workers, upstream connections, and caches handle requests.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-the-nginx-worker-and-event-loop">The NGINX worker and event loop</a></li><li><a href="#section-2-diagnosing-502-and-504-responses">Diagnosing 502 and 504 responses</a></li><li><a href="#section-3-reducing-upstream-load-with-microcaching">Reducing upstream load with microcaching</a></li><li><a href="#section-4-reusing-upstream-connections">Reusing upstream connections</a></li><li><a href="#section-5-nginx-operations-checklist">NGINX operations checklist</a></li><li><a href="#section-6-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/nginx-medium-article/cover.png"><img alt="NGINX — An HTTP request at the edge. Client request → NGINX worker → Upstream service." loading="lazy" src="../../assets/nginx-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/nginx-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>NGINX — An HTTP request at the edge. Client request → NGINX worker → Upstream service.</p></details></div></figcaption></figure>
+<p>A developer makes a one-character change to a configuration file:</p>
+<pre><code class="language-nginx"># BEFORE:
+location /api/ {
+    proxy_pass http://backend:8080/;
+}
+
+# AFTER:
+location /api/ {
+    proxy_pass http://backend:8080;
+}
+</code></pre>
+<p>Do you see the difference?</p>
+<p>A single trailing slash was removed from <code>proxy_pass</code>.</p>
+<p>Within ten minutes of deploying, the entire API gateway is throwing <code>404 Not Found</code> errors, the checkout page is broken, and customers are flooding customer support.</p>
+<p>Why?</p>
+<p>Because in NGINX, a trailing slash completely changes URI routing:</p>
+<ul>
+<li><strong>With a trailing slash (<code>/</code>):</strong> NGINX strips <code>/api/</code> from the request. <code>/api/v1/users</code> becomes <code>/v1/users</code>.</li>
+<li><strong>Without a trailing slash:</strong> NGINX appends the full path. <code>/api/v1/users</code> remains <code>/api/v1/users</code>.</li>
+</ul>
+<p>NGINX is one of the most powerful pieces of infrastructure software ever written. It powers over 30% of the world's busiest websites. Yet, many engineers treat it like a mysterious black box.</p>
+<p>Here is the clean mental model you need to master NGINX at an SRE level.</p>
+<h2 id="section-1-the-nginx-worker-and-event-loop">The NGINX worker and event loop</h2>
+<p>In the early days of the web, Apache HTTPD dominated the world using a <strong>Thread-Per-Connection</strong> model.</p>
+<p>Every time a mobile phone connected to your site, Apache assigned a dedicated operating system thread to that client.</p>
+<p>If that mobile user had a slow 3G connection and took 15 seconds to download an image, <strong>that thread was frozen, blocked, and consumed 8 MB of RAM doing nothing</strong>.</p>
+<p>When 10,000 users connected simultaneously, servers suffered memory exhaustion and CPU context-switching death. This was the famous <strong>C10K Problem</strong>.</p>
+<h3>The non-blocking event loop</h3>
+<p>NGINX does not spawn threads for clients.</p>
+<p>Instead, it runs <strong>one single-threaded worker process per CPU core</strong>:</p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/nginx-medium-article/illustration-01.png"><img alt="The NGINX event loop mental model" loading="lazy" src="../../assets/nginx-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. The NGINX event loop mental model.</p><div class="image-meta"><a download="" href="../../assets/nginx-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>The NGINX event loop mental model</p></details></div></figcaption></figure>
+
+<p>Using the Linux kernel's <code>epoll</code> notification engine, the NGINX worker acts like a hyper-efficient chess grandmaster playing 50 games simultaneously:</p>
+<ul>
+<li>The grandmaster does not stand still waiting for an opponent to think for 10 minutes.</li>
+<li>They make a move on board 1, instantly step to board 2, step to board 3, and only return when an opponent has touched a piece.</li>
+</ul>
+<p>Because NGINX never waits on slow clients, <strong>two worker processes can easily serve 100,000 concurrent HTTP requests using just 50 MB of RAM.</strong></p>
+<h2 id="section-2-diagnosing-502-and-504-responses">Diagnosing 502 and 504 responses</h2>
+<p>When an outage strikes, engineers waste hours arguing about whether the reverse proxy or the application is to blame.</p>
+<p>Here is how to isolate the problem in 5 seconds:</p>
+<figure data-file="illustration-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/nginx-medium-article/illustration-02.png"><img alt="Diagnosing 502 and 504 responses" loading="lazy" src="../../assets/nginx-medium-article/illustration-02.png"/></a><figcaption><p data-caption="">Figure 2. Diagnosing 502 and 504 responses.</p><div class="image-meta"><a download="" href="../../assets/nginx-medium-article/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>Diagnosing 502 and 504 responses</p></details></div></figcaption></figure>
+
+<h3>Checking the upstream logs</h3>
+<ul>
+<li><strong>If you see 502:</strong> Check your application process (<code>systemctl status app</code> or <code>kubectl get pods</code>). The TCP socket connection was immediately rejected!</li>
+<li><strong>If you see 504:</strong> Check your database locks or slow queries. NGINX established a connection, but the backend failed to return headers before <code>proxy_read_timeout</code> expired.</li>
+</ul>
+<h2 id="section-3-reducing-upstream-load-with-microcaching">Reducing upstream load with microcaching</h2>
+<p>What happens when your breaking news article or product drop goes viral and 50,000 users hit your <code>/api/catalog</code> endpoint simultaneously?</p>
+<p>Your backend application and database will likely crash under the load.</p>
+<p>The fix isn't to buy a $10,000 database. The fix is <strong>Microcaching</strong>:</p>
+<pre><code class="language-nginx"># Cache API responses for just 2 SECONDS!
+proxy_cache_path /tmp/nginx_cache keys_zone=api_cache:10m max_size=500m;
+
+server {
+    location /api/catalog {
+        proxy_cache api_cache;
+        proxy_cache_valid 200 2s;      # Only 2 seconds!
+        proxy_cache_lock on;           # Protects against thundering herds
+        add_header X-Cache-Status $upstream_cache_status;
+
+        proxy_pass http://backend_pool;
+    }
+}
+</code></pre>
+<h3>Why Microcaching Is Brilliant:</h3>
+<p>To a human user, data that is 2 seconds old is completely real-time.</p>
+<p>Instead of 50,000 requests hitting your database every second, <strong>only 1 request hits your database every 2 seconds</strong>. NGINX serves the remaining 49,999 requests directly from RAM cache.</p>
+<p>Your database CPU drops from <strong>98% down to 4%</strong>.</p>
+<h2 id="section-4-reusing-upstream-connections">Reusing upstream connections</h2>
+<p>By default, NGINX uses HTTP/1.0 to communicate with upstream backend application servers.</p>
+<p>That means for <em>every single request</em>, NGINX opens a brand-new TCP socket, performs a 3-way handshake (<code>SYN</code>, <code>SYN-ACK</code>, <code>ACK</code>), transfers the payload, and tears the socket down (<code>FIN</code>, <code>ACK</code>).</p>
+<p>This causes massive socket churn, high latency, and TCP port exhaustion!</p>
+<h3>The SRE Fix: Persistent Upstream Keepalive Pools</h3>
+<pre><code class="language-nginx">upstream backend_pool {
+    server 10.0.1.10:8080;
+    server 10.0.1.11:8080;
+
+    # 1. Maintain a persistent pool of 64 open idle connections
+    keepalive 64;
+}
+
+server {
+    location / {
+        proxy_pass http://backend_pool;
+
+        # 2. Force HTTP/1.1 and clear the Connection header
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+    }
+}
+</code></pre>
+<p><em>Eliminating repeated TCP handshakes cuts internal latency in half and saves millions of CPU cycles.</em></p>
+<h2 id="section-5-nginx-operations-checklist">NGINX operations checklist</h2>
+<ol>
+<li><strong>Always Hide Your Version (<code>server_tokens off;</code>):</strong> Don't broadcast your exact NGINX version to potential attackers in HTTP response headers.</li>
+<li><strong>Never Use <code>if</code> Inside Location Blocks:</strong> The NGINX official documentation literally has an article titled <em>"If is Evil"</em>. Inside a location block, <code>if</code> directives often cause memory corruption or bypass routing rules. Use <code>map</code> blocks instead.</li>
+<li><strong>Log Structured JSON with <code>$upstream_response_time</code>:</strong> Never use plain text logs in production. Log structured JSON so your ELK or Loki dashboard can instantly graph backend latency vs. client network latency.</li>
+<li><strong>Use Dynamic DNS for Cloud ALBs:</strong> When routing to AWS Application Load Balancers, pass the upstream via a variable (<code>set $alb "http://my-alb..."; proxy_pass $alb;</code>) paired with a <code>resolver</code> directive. This prevents NGINX from caching stale IPs when AWS rotates endpoints.</li>
+</ol>
+<h2 id="section-6-key-takeaways">Key takeaways</h2>
+<p>NGINX is not just a web server; it is the front door of your enterprise infrastructure.</p>
+<p>When you master NGINX:</p>
+<ul>
+<li>You slash backend load with <strong>microcaching</strong>.</li>
+<li>You isolate outages in seconds with <strong>502 vs. 504 diagnostics</strong>.</li>
+<li>You route millions of connections on minimal compute.</li>
+</ul>
+<p><em>What’s the most frustrating NGINX configuration bug you’ve ever had to debug? Are you running NGINX Open Source or NGINX Plus? Let’s chat in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

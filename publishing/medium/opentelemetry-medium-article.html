@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenTelemetry in Practice: Traces, Collector Pipelines, and Sampling</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../OPENTELEMETRY_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">OpenTelemetry in Practice: Traces, Collector Pipelines, and Sampling</h1>
+    <p class="lede" id="subtitle">Instrument services with a vendor-neutral pipeline and use trace context and sampling to manage telemetry volume.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-a-vendor-neutral-telemetry-pipeline">A vendor-neutral telemetry pipeline</a></li><li><a href="#section-2-traces-metrics-logs-and-baggage">Traces, metrics, logs, and baggage</a></li><li><a href="#section-3-context-propagation-across-services">Context propagation across services</a></li><li><a href="#section-4-inside-the-opentelemetry-collector">Inside the OpenTelemetry Collector</a></li><li><a href="#section-5-head-and-tail-sampling">Head and tail sampling</a></li><li><a href="#section-6-telemetry-operations-checklist">Telemetry operations checklist</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/opentelemetry-medium-article/cover.png"><img alt="OpenTelemetry — The Collector pipeline. Receivers → Processors → Exporters." loading="lazy" src="../../assets/opentelemetry-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/opentelemetry-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>OpenTelemetry — The Collector pipeline. Receivers → Processors → Exporters.</p></details></div></figcaption></figure>
+<p>Telemetry costs can rise quickly as services and traffic grow.</p>
+<p>It usually unfolds like this:</p>
+<p>Your company migrates to microservices. To get visibility, you install a proprietary APM agent (Datadog, Dynatrace, or New Relic). You import their custom SDK into 80 microservices. It feels like magic.</p>
+<p>Then, six months later, your CFO storms into the engineering all-hands:</p>
+<blockquote>
+<p><em>"Why are we spending $65,000 a month just to monitor our applications? That's more than our actual cloud compute bill!"</em></p>
+</blockquote>
+<p>You want to switch to a cheaper backend or an open-source stack like Grafana Tempo and Prometheus. But you can't.</p>
+<p>Your code is completely coupled to vendor-specific libraries. Ripping them out would take three months of engineering time.</p>
+<p><strong>You are trapped in vendor lock-in.</strong></p>
+<p>Enter <strong>OpenTelemetry (OTel)</strong>: the open-source, vendor-neutral CNCF standard that has become the single most important project in cloud-native infrastructure since Kubernetes.</p>
+<p>Here is the clean mental model you need to understand OpenTelemetry without getting lost in jargon.</p>
+<h2 id="section-1-a-vendor-neutral-telemetry-pipeline">A vendor-neutral telemetry pipeline</h2>
+<p>Think of traditional observability like traveling across 20 countries, where every single country has a proprietary wall socket, voltage, and plug shape.</p>
+<p>You have to buy 20 different chargers, and if you change hotels, none of your electronics work.</p>
+<p><strong>OpenTelemetry is the Universal Travel Adapter.</strong></p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/opentelemetry-medium-article/illustration-01.png"><img alt="The universal adapter mental model" loading="lazy" src="../../assets/opentelemetry-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. The universal adapter mental model.</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>The universal adapter mental model</p></details></div></figcaption></figure>
+
+<p>With OpenTelemetry:</p>
+<ol>
+<li>You instrument your application <strong>once</strong> using vendor-neutral OTel APIs.</li>
+<li>Your apps send data over a single, open standard protocol (<strong>OTLP</strong>).</li>
+<li>The <strong>OpenTelemetry Collector</strong> acts as an edge router, letting you ship that exact same telemetry stream to Grafana, Datadog, Prometheus, or Honeycomb—with zero code changes!</li>
+</ol>
+<h2 id="section-2-traces-metrics-logs-and-baggage">Traces, metrics, logs, and baggage</h2>
+<p>Everyone talks about the "Three Pillars of Observability," but modern distributed systems actually rely on four signals:</p>
+<ol>
+<li><strong>Traces:</strong> The end-to-end journey of a single request across 10 microservices, showing exact latency bottlenecks and error points.</li>
+<li><strong>Metrics:</strong> Aggregated numbers over time (CPU utilization, requests per second, error rate ratios).</li>
+<li><strong>Logs:</strong> Timestamped text event records with structured context.</li>
+<li><strong>Baggage (The Secret Weapon):</strong> User-defined key-value pairs (like <code>tenant_id</code> or <code>user_tier</code>) passed along the trace context across service boundaries.</li>
+</ol>
+<h3>The Real Superpower: Correlation</h3>
+<p>In legacy monitoring, logs, metrics, and traces live in separate silos.</p>
+<p>With OpenTelemetry, <strong>they are unified by design</strong>. A log line contains the <code>trace_id</code> and <code>span_id</code>. A metric histogram can link directly to trace exemplars.</p>
+<p>When an alert fires, you jump from a metric spike directly to the exact distributed trace, and down to the specific log line in one click.</p>
+<h2 id="section-3-context-propagation-across-services">Context propagation across services</h2>
+<p>How does Service B know it's handling a child request from Service A?</p>
+<p>Through <strong>W3C Context Propagation</strong>:</p>
+<figure data-file="illustration-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/opentelemetry-medium-article/illustration-02.png"><img alt="Context propagation across services" loading="lazy" src="../../assets/opentelemetry-medium-article/illustration-02.png"/></a><figcaption><p data-caption="">Figure 2. Context propagation across services.</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-medium-article/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>Context propagation across services</p></details></div></figcaption></figure>
+
+<p>As long as your HTTP clients, gRPC channels, and message queues (Kafka, RabbitMQ) forward that standard <code>traceparent</code> header, your distributed trace stays unbroken across hundreds of microservices.</p>
+<h2 id="section-4-inside-the-opentelemetry-collector">Inside the OpenTelemetry Collector</h2>
+<p>The OpenTelemetry Collector is an ultra-fast proxy daemon written in Go. It operates like a factory assembly line:</p>
+<figure data-file="illustration-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/opentelemetry-medium-article/illustration-03.png"><img alt="Inside the OpenTelemetry Collector" loading="lazy" src="../../assets/opentelemetry-medium-article/illustration-03.png"/></a><figcaption><p data-caption="">Figure 3. Inside the OpenTelemetry Collector.</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-medium-article/illustration-03.png">Download illustration-03.png</a><details><summary>Alt text</summary><p>Inside the OpenTelemetry Collector</p></details></div></figcaption></figure>
+
+<ol>
+<li><strong>Receivers:</strong> Ingest data via OTLP (gRPC port <code>4317</code> or HTTP port <code>4318</code>).</li>
+<li><strong>Processors:</strong>
+<ul>
+<li><strong><code>memory_limiter</code>:</strong> Prevents OOM crashes.</li>
+<li><strong><code>batch</code>:</strong> Bundles events together to optimize network bandwidth.</li>
+<li><strong><code>attributes/redact</code>:</strong> Scrubs credit cards, tokens, and passwords.</li>
+</ul>
+</li>
+<li><strong>Exporters:</strong> Dispatches telemetry to your target backends.</li>
+</ol>
+<h2 id="section-5-head-and-tail-sampling">Head and tail sampling</h2>
+<p>Most engineering teams make a catastrophic mistake with tracing: <strong>Head-Based Sampling</strong>.</p>
+<p>With Head Sampling, your microservice rolls a die the instant a request arrives: <em>"Should I record this trace? 10% chance yes, 90% chance no."</em></p>
+<p>The problem? <strong>You cannot predict if a request will fail before it happens.</strong> If your payment gateway crashes on a request that wasn't sampled, you have zero traces to debug the incident!</p>
+<h3>The Solution: Tail-Based Sampling</h3>
+<p>With <strong>Tail Sampling</strong>, the OpenTelemetry Collector buffers traces in memory for 10 seconds until the entire request lifecycle finishes. Then it evaluates smart policies:</p>
+<figure data-file="illustration-04.png" data-marker="FIGURE 4 PNG"><a href="../../assets/opentelemetry-medium-article/illustration-04.png"><img alt="Incoming request completes" loading="lazy" src="../../assets/opentelemetry-medium-article/illustration-04.png"/></a><figcaption><p data-caption="">Figure 4. Incoming request completes.</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-medium-article/illustration-04.png">Download illustration-04.png</a><details><summary>Alt text</summary><p>Incoming request completes</p></details></div></figcaption></figure>
+
+<p>By keeping 100% of errors and slow requests while dropping 98% of routine healthy traffic, <strong>you slash your telemetry storage costs by 80% without losing a single critical incident trace.</strong></p>
+<h2 id="section-6-telemetry-operations-checklist">Telemetry operations checklist</h2>
+<ol>
+<li>
+<p><strong>Always put <code>memory_limiter</code> first:</strong> In your collector configuration, the memory limiter must always be the very first processor in the pipeline to prevent sudden traffic spikes from crashing the daemon.</p>
+</li>
+<li>
+<p><strong>Beware of High-Cardinality Metrics:</strong> Never put dynamic strings like <code>user_id</code>, <code>email</code>, or <code>order_uuid</code> into metric labels. This will destroy your metric database. Put dynamic IDs into <strong>Trace Attributes</strong> instead.</p>
+</li>
+<li>
+<p><strong>Use the OpenTelemetry Operator for Kubernetes:</strong> Don't write custom boilerplate code in every microservice. Use the OTel Kubernetes Operator to automatically inject instrumentation at runtime with a simple annotation:</p>
+<pre><code class="language-yaml">instrumentation.opentelemetry.io/inject-java: "true"
+</code></pre>
+</li>
+<li>
+<p><strong>Scrub PII at the Edge:</strong> Use collector processors to mask Authorization headers, session cookies, and personal data before data ever leaves your cluster.</p>
+</li>
+</ol>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>Observability is no longer about buying an expensive proprietary dashboard. It’s about <strong>data ownership</strong>.</p>
+<p>When you standardize on OpenTelemetry:</p>
+<ul>
+<li>You own your telemetry pipeline end-to-end.</li>
+<li>You can switch or add backends in 5 minutes with a simple YAML change.</li>
+<li>Your developers learn one unified API that works across Go, Java, Python, Node, and Rust.</li>
+</ul>
+<p><em>Are you currently running OpenTelemetry in production, or are you still relying on vendor agents? What’s been your biggest hurdle? Let me know in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

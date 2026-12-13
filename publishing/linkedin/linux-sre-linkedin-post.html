@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linux incident triage LinkedIn drafts</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#linkedin">LinkedIn drafts</a><a href="../../LINUX_SRE_LINKEDIN_POST.md">Markdown source</a></div></header>
+  <main>
+    <h1>Linux incident triage LinkedIn drafts</h1>
+    <p class="lede">Choose a draft and replace the Medium URL placeholder before posting.</p>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    
+    <section class="pane">
+      <h2>Discussion opener</h2>
+      <div class="toolbar"><button type="button" data-copy="post-1" class="primary">Copy post</button></div>
+      <pre class="linkedin-copy" id="post-1">You SSH into a dying production server and run uptime:
+
+load average: 25.10, 18.40, 12.05
+
+On an 8-core CPU, that looks like a total meltdown. You assume CPU is pegged at 100%.
+
+You run top, and to your surprise: CPU utilization is only 8%.
+
+How can Load Average be 25 when CPU usage is near zero?
+
+Because in Linux, Load Average does NOT just measure CPU.
+
+Linux load average includes runnable tasks (state R) and tasks in uninterruptible sleep (state D).
+
+If load is 25 and CPU is 8%, your code is fine—your storage subsystem or NVMe disk controller is saturated with I/O bottlenecks!
+
+I wrote a practical guide on Medium breaking down how Principal SREs triage Linux systems during live production incidents:
+
+• The 60-Second Triage: Brendan Gregg&#x27;s legendary 10 non-invasive diagnostic commands
+• The Inode Trap: Why df -h reports 90% free space while the system says &quot;No space left on device&quot;
+• The Phantom File Problem: Why rm doesn&#x27;t free disk space when running processes hold open file handles
+• Why kill -9 is an SRE Sin: Graceful SIGTERM (15) vs. uncatchable SIGKILL (9)
+• Modern Socket Triage: Replacing legacy netstat with blazing fast ss queries
+
+Whether you&#x27;re studying for Linux certifications or handling 3 AM on-call rotations, check it out here:
+
+[Paste Medium article URL]
+
+What’s the most baffling Linux production mystery you’ve ever had to solve? Let’s discuss in the comments!
+
+#Linux #SRE #DevOps #SystemAdministration #OperatingSystems</pre>
+    </section>
+    <section class="pane">
+      <h2>Technical walkthrough</h2>
+      <div class="toolbar"><button type="button" data-copy="post-2" class="primary">Copy post</button></div>
+      <pre class="linkedin-copy" id="post-2">The most baffling Linux error junior engineers encounter:
+
+&quot;No space left on device&quot; — when df -h shows 80 Gigabytes of free space!
+
+How is that physically possible?
+
+The answer: Inode Exhaustion.
+
+In Linux, every single file on disk requires an Inode (a metadata pointer).
+
+If an application generates millions of empty zero-byte files (temporary session caches, unrotated logs):
+ You exhaust all available Inodes
+ The filesystem refuses to create new files
+ Disk writes fail with &quot;No space left on device&quot;
+...even if your raw storage is 90% empty!
+
+The command that saves your life:
+df -i  # Checks Inode utilization percentage!
+
+To help engineers master production Linux debugging, I wrote a comprehensive breakdown on Medium covering:
+
+• The difference between free and available memory
+• How to truncate active log files without killing processes
+• Using iostat -xz 1 to identify disk saturation (&gt;90% %util)
+• Tuning sysctl.conf socket queues for high-traffic nodes
+
+Read the full guide here: [Paste Medium article URL]
+
+If this saves you during your next production on-call shift, drop a clap  and share it with your network!
+
+#DevOpsCommunity #LinuxTips #SiteReliabilityEngineering #SysAdmin #ServerManagement</pre>
+    </section>
+    <section class="pane">
+      <h2>Short post</h2>
+      <div class="toolbar"><button type="button" data-copy="post-3" class="primary">Copy post</button></div>
+      <pre class="linkedin-copy" id="post-3">Stop restarting Linux servers when production goes down.
+
+Blind restarts wipe out stack traces, socket backlogs, and memory core dumps.
+
+Principal SREs use deterministic diagnostics:
+ Check Load Average (uptime — CPU vs. Uninterruptible Disk Wait)
+ Check Inode counts (df -i vs df -h)
+ Inspect socket backlogs (ss -tulpn)
+ Cleanly truncate open files instead of running rm
+
+I wrote a 6-minute read on Medium explaining how to triage Linux in under 60 seconds:
+
+[Paste Medium article URL]
+
+What’s your #1 go-to Linux command when an alert fires? Drop your favorites below!
+
+#Linux #DevOps #SRE #OpenSource #CloudComputing</pre>
+    </section>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

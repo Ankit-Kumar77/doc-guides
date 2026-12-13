@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How Docker Containers Work: From Linux Processes to Multi-Stage Builds</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../DOCKER_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">How Docker Containers Work: From Linux Processes to Multi-Stage Builds</h1>
+    <p class="lede" id="subtitle">Understand how namespaces, cgroups, and layered filesystems shape the way containers build and run.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-process-isolation-with-namespaces-and-cgroups">Process isolation with namespaces and cgroups</a></li><li><a href="#section-2-overlayfs-and-copy-on-write">OverlayFS and copy-on-write</a></li><li><a href="#section-3-building-smaller-images-in-stages">Building smaller images in stages</a></li><li><a href="#section-4-diagnosing-exit-code-137">Diagnosing exit code 137</a></li><li><a href="#section-5-container-operations-checklist">Container operations checklist</a></li><li><a href="#section-6-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/docker-medium-article/cover.png"><img alt="Docker — From source to runtime. Build stage → Application artifact → Runtime image." loading="lazy" src="../../assets/docker-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/docker-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>Docker — From source to runtime. Build stage → Application artifact → Runtime image.</p></details></div></figcaption></figure>
+<p>A familiar deployment problem starts with this phrase:</p>
+<blockquote>
+<p><em>"Well, it works on my machine!"</em></p>
+</blockquote>
+<p>And every sysadmin in history has replied:</p>
+<blockquote>
+<p><em>"Then we'll ship your laptop to production!"</em></p>
+</blockquote>
+<p>That running joke was the catalyst for the container revolution.</p>
+<p>Before Docker, software delivery was a minefield of missing <code>.so</code> libraries, mismatched Python versions, and 60-second virtual machine boot times.</p>
+<p>Docker solved this by giving us a standardized, immutable packaging format.</p>
+<p>Yet, despite using Docker every day, many engineers hold a fundamental misconception about what a container actually is. They treat containers like lightweight virtual machines, build bloated 1.5 GB images, and run production containers as root.</p>
+<p>Here is the clean mental model you need to master Docker from the ground up.</p>
+<h2 id="section-1-process-isolation-with-namespaces-and-cgroups">Process isolation with namespaces and cgroups</h2>
+<p>If you open the hood of a Virtual Machine, you find a complete, virtualized hardware architecture: virtual BIOS, virtual CPUs, virtual network cards, and a massive Guest Operating System kernel.</p>
+<p><strong>A container has none of that.</strong></p>
+<p>A container is simply a standard Linux process running directly on the host's physical kernel—isolated by two native Linux primitives:</p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/docker-medium-article/illustration-01.png"><img alt="The Linux container illusion" loading="lazy" src="../../assets/docker-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. The Linux container illusion.</p><div class="image-meta"><a download="" href="../../assets/docker-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>The Linux container illusion</p></details></div></figcaption></figure>
+
+<p>When you type <code>docker run -d nginx</code>, the host kernel simply spawns an NGINX process, puts it in a sandbox where it can't see any other host processes, and throttles its RAM.</p>
+<p>Because there is no guest kernel to boot, <strong>containers launch in 20 milliseconds.</strong></p>
+<h2 id="section-2-overlayfs-and-copy-on-write">OverlayFS and copy-on-write</h2>
+<p>Why are Docker images so fast to pull and build?</p>
+<p>Because Docker images are built like an <strong>Onion</strong>:</p>
+<figure data-file="illustration-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/docker-medium-article/illustration-02.png"><img alt="OverlayFS and copy-on-write" loading="lazy" src="../../assets/docker-medium-article/illustration-02.png"/></a><figcaption><p data-caption="">Figure 2. OverlayFS and copy-on-write.</p><div class="image-meta"><a download="" href="../../assets/docker-medium-article/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>OverlayFS and copy-on-write</p></details></div></figcaption></figure>
+
+<p>Every instruction in your <code>Dockerfile</code> (<code>RUN</code>, <code>COPY</code>, <code>ADD</code>) creates an <strong>immutable read-only layer</strong>.</p>
+<p>When you spin up 10 containers from the same image:</p>
+<ul>
+<li>They <strong>share identical read-only layers in memory</strong>. They don't copy the image 10 times!</li>
+<li>Each container gets a thin, temporary <strong>Writable Layer</strong> on top.</li>
+<li>If a container modifies a file, Docker uses <strong>Copy-on-Write (CoW)</strong> to copy the file up to the top writable layer before editing it.</li>
+</ul>
+<h2 id="section-3-building-smaller-images-in-stages">Building smaller images in stages</h2>
+<p>The #1 mistake junior engineers make is shipping build tools (compilers, git, test runners) to production.</p>
+<pre><code class="language-dockerfile"># ❌ THE BLOATED ANTI-PATTERN (Image Size: ~1.2 GB)
+FROM golang:1.22
+WORKDIR /app
+COPY . .
+RUN go build -o server .
+CMD ["/app/server"]
+</code></pre>
+<p>This image includes the entire Go compiler, package caches, Debian build tools, and 80+ known security CVEs!</p>
+<h3>The Solution: Multi-Stage Builds</h3>
+<p>Separate the <strong>Builder</strong> environment from the <strong>Runner</strong> environment:</p>
+<pre><code class="language-dockerfile"># ✅ THE PRODUCTION STANDARD (Image Size: ~18 MB)
+# Stage 1: Build the binary
+FROM golang:1.22-alpine AS builder
+WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -ldflags="-w -s" -o /build/server .
+
+# Stage 2: Distroless production runtime
+FROM gcr.io/distroless/static-debian12:nonroot
+WORKDIR /app
+COPY --from=builder /build/server /app/server
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/app/server"]
+</code></pre>
+<h3>Why Distroless Images Win:</h3>
+<ol>
+<li><strong>Zero Bloat:</strong> Image size drops from <strong>1.2 GB down to 18 MB</strong>.</li>
+<li><strong>Zero Shell:</strong> There is no <code>bash</code> or <code>sh</code>. Even if an attacker exploits a remote code flaw, they cannot spawn an interactive shell.</li>
+<li><strong>Zero Package Managers:</strong> No <code>apt</code> or <code>apk</code> for attackers to download malware.</li>
+</ol>
+<h2 id="section-4-diagnosing-exit-code-137">Diagnosing exit code 137</h2>
+<p>Have you ever seen a container suddenly exit with status code <strong>137</strong>?</p>
+<pre><code>Exit Code: 137 = 128 + Signal 9 (SIGKILL)
+</code></pre>
+<p>This is the Linux kernel's <strong>Out-Of-Memory (OOM) Killer</strong>.</p>
+<p>If your application exceeds the memory limit declared in <code>docker run -m 512m</code> or Kubernetes <code>resources.limits.memory</code>, the kernel cgroup controller sends an immediate, un-catchable <code>kill -9</code> to the container process.</p>
+<h3>How to debug:</h3>
+<p>Run:</p>
+<pre><code class="language-bash">docker inspect &lt;container_id&gt; --format '{{.State.OOMKilled}}'
+</code></pre>
+<p>If it returns <code>true</code>, do not waste time debugging network timeouts or database connections. <strong>Your application simply ran out of RAM.</strong></p>
+<h2 id="section-5-container-operations-checklist">Container operations checklist</h2>
+<ol>
+<li><strong>Never Run as Root (<code>USER nonroot</code>):</strong> By default, container processes run as root (UID 0). If an escape vulnerability exists, the attacker gets root access on the physical host! Always specify a non-root user.</li>
+<li><strong>Always Use a <code>.dockerignore</code> File:</strong> Prevent accidental inclusion of <code>.git</code> folders, local environment secrets (<code>.env</code>), and gigabytes of <code>node_modules</code> in your build context.</li>
+<li><strong>Pin Semantic Image Tags:</strong> Never deploy with <code>FROM node:latest</code>. Use explicit semantic tags like <code>FROM node:20.11-alpine3.19</code> to guarantee reproducible builds.</li>
+<li><strong>Use Dumb-Init as PID 1:</strong> Node.js, Python, and Java do not handle Linux signals properly when running as PID 1. Use <code>dumb-init</code> or Tini to ensure <code>SIGTERM</code> signals cleanly shut down your app within the 10-second grace period.</li>
+</ol>
+<h2 id="section-6-key-takeaways">Key takeaways</h2>
+<p>Docker succeeded because it turned complex Linux kernel isolation into an intuitive, developer-friendly interface.</p>
+<p>When you treat containers as lean, immutable, and unprivileged processes:</p>
+<ul>
+<li>Build times drop to seconds.</li>
+<li>Security attack surfaces shrink to near-zero.</li>
+<li>Production deployments become completely deterministic.</li>
+</ul>
+<p><em>What’s the most bloated container image you’ve ever found in production? Have you made the jump to Distroless yet? Let’s chat in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

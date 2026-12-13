@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Evaluating LLM Applications with Opik</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../OPIK_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Evaluating LLM Applications with Opik</h1>
+    <p class="lede" id="subtitle">Trace model and retrieval calls, evaluate response quality, and track token costs across LLM workflows.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-tracing-an-llm-execution">Tracing an LLM execution</a></li><li><a href="#section-2-evaluating-outputs-with-model-based-judges">Evaluating outputs with model-based judges</a></li><li><a href="#section-3-adding-opik-to-a-python-application">Adding Opik to a Python application</a></li><li><a href="#section-4-tracking-token-usage-and-cost">Tracking token usage and cost</a></li><li><a href="#section-5-how-opik-stores-telemetry">How Opik stores telemetry</a></li><li><a href="#section-6-llm-observability-checklist">LLM observability checklist</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/opik-medium-article/cover.png"><img alt="Opik — Observability for LLM applications. Trace execution → Evaluate outputs → Review token costs." loading="lazy" src="../../assets/opik-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/opik-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>Opik — Observability for LLM applications. Trace execution → Evaluate outputs → Review token costs.</p></details></div></figcaption></figure>
+<p>Consider a customer-facing AI assistant in production.</p>
+<p>Your company launches a customer-facing AI Assistant.</p>
+<p>You check your Datadog or Prometheus dashboard. Everything looks pristine:</p>
+<ul>
+<li>Latency is <strong>210ms</strong>.</li>
+<li>HTTP status codes are <strong>100% 200 OK</strong>.</li>
+<li>CPU and memory usage are at <strong>15%</strong>.</li>
+</ul>
+<p>Your APM tool tells you the system is in perfect health.</p>
+<p>Then, your Head of Product storms into Slack:</p>
+<blockquote>
+<p><em>"The AI assistant just told an enterprise client that our competitor's product is better, hallucinated a 90% discount code, and leaked an internal staging API key!"</em></p>
+</blockquote>
+<p><strong>Traditional APM is completely blind to Generative AI.</strong></p>
+<p>In traditional software, status <code>200 OK</code> means success. In GenAI, an HTTP 200 can easily contain dangerous hallucinations, toxic misinformation, or catastrophic prompt injection attacks.</p>
+<p>Enter <strong>Opik (by Comet ML)</strong>: the open-source, vendor-neutral LLM observability and evaluation platform designed specifically for RAG pipelines, autonomous AI agents, and production LLMs.</p>
+<p>Here is the clean mental model you need to master LLMOps and observability with Opik.</p>
+<h2 id="section-1-tracing-an-llm-execution">Tracing an LLM execution</h2>
+<p>When an application calls a traditional microservice, you trace an HTTP call and a SQL query.</p>
+<p>When an application calls an <strong>Autonomous AI Agent</strong>, a complex, non-deterministic dance occurs:</p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/opik-medium-article/illustration-01.png"><img alt="The GenAI execution black box" loading="lazy" src="../../assets/opik-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. The GenAI execution black box.</p><div class="image-meta"><a download="" href="../../assets/opik-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>The GenAI execution black box</p></details></div></figcaption></figure>
+
+<p>If the final answer is wrong, <strong>where did it fail?</strong></p>
+<ul>
+<li>Did the vector database retrieve irrelevant chunks?</li>
+<li>Did the prompt template truncate critical context?</li>
+<li>Or did the LLM hallucinate despite having the correct facts?</li>
+</ul>
+<p><strong>Opik is the X-Ray Machine.</strong></p>
+<p>It breaks down the complex agent chain into <strong>Traces and Spans</strong>, recording the exact input prompt, the retrieved context chunks, the token counts, the latency breakdown, and the final output at every single step.</p>
+<h2 id="section-2-evaluating-outputs-with-model-based-judges">Evaluating outputs with model-based judges</h2>
+<p>You cannot hire a team of humans to read 100,000 production chatbot transcripts every day.</p>
+<p>Opik solves this with <strong>Automated Metric Evaluators</strong>:</p>
+<figure data-file="diagram-01.png" data-marker="FIGURE 2 PNG"><a href="../../assets/opik-medium-article/diagram-01.png"><img alt="Evaluating outputs with model-based judges (flow diagram). Shows Live Production Trace\n(Input + Context + Output); Opik Evaluator Engine (LLM-as-a-Judge); Hallucination Score: 0.0 (Grounded); Answer Relevance: 0.95 (High)." loading="lazy" src="../../assets/opik-medium-article/diagram-01.png"/></a><figcaption><p data-caption="">Figure 2. Evaluating outputs with model-based judges (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opik-medium-article/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>Evaluating outputs with model-based judges (flow diagram). Shows Live Production Trace\n(Input + Context + Output); Opik Evaluator Engine (LLM-as-a-Judge); Hallucination Score: 0.0 (Grounded); Answer Relevance: 0.95 (High).</p></details></div></figcaption></figure>
+
+<p>Opik evaluates outputs against three critical dimensions:</p>
+<ol>
+<li><strong>Hallucination Metric:</strong> Checks whether the output statement is mathematically grounded in the retrieved context chunks.</li>
+<li><strong>Answer Relevance:</strong> Checks whether the model actually answered the user's specific question, or deflected with generic filler text.</li>
+<li><strong>Context Precision:</strong> Checks whether the vector database retrieved useful chunks or dumped useless noise into the prompt.</li>
+</ol>
+<h2 id="section-3-adding-opik-to-a-python-application">Adding Opik to a Python application</h2>
+<p>Adding observability to your Python AI application doesn't require rewriting your code:</p>
+<pre><code class="language-python">import opik
+from opik import track
+from openai import OpenAI
+
+# 1. Initialize client
+client = OpenAI()
+
+# 2. Add the @track decorator to any function
+@track(name="generate_ai_response")
+def ask_assistant(prompt: str) -&gt; str:
+    response = client.chat.completions.create(
+        model="gpt-4o",
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.0
+    )
+    return response.choices[0].message.content
+
+# 3. Execute!
+result = ask_assistant("Explain Kubernetes Ingress in simple terms.")
+</code></pre>
+<p>Opik automatically captures:</p>
+<ul>
+<li>Input prompt and output response.</li>
+<li>Exact prompt tokens vs. completion tokens.</li>
+<li>Dollar cost calculated in real-time based on current model pricing.</li>
+<li>Latency and execution timestamps.</li>
+</ul>
+<h2 id="section-4-tracking-token-usage-and-cost">Tracking token usage and cost</h2>
+<p>In an autonomous agent architecture (like LangGraph or AutoGen), an agent might decide to re-prompt itself in a loop until it reaches a goal.</p>
+<p>If an unhandled exception or ambiguous prompt causes an infinite reflection loop, an agent can burn through <strong>$10,000 in OpenAI API credits in a single weekend.</strong></p>
+<p>Opik tracks token consumption in real-time across your entire fleet:</p>
+<ul>
+<li>View cost breakdowns by <strong>Project</strong>, <strong>User</strong>, or <strong>Model</strong>.</li>
+<li>Set automated webhook alerts in Slack or PagerDuty if hourly token spend spikes abnormally.</li>
+</ul>
+<h2 id="section-5-how-opik-stores-telemetry">How Opik stores telemetry</h2>
+<p>Many early LLMOps tools used SQLite or MongoDB. They collapsed the moment an enterprise sent 500 requests per second.</p>
+<p>Opik is built on <strong>ClickHouse</strong>, an ultra-fast columnar analytical database.</p>
+<p>ClickHouse allows Opik to:</p>
+<ul>
+<li>Ingest millions of token spans with zero latency impact on your app.</li>
+<li>Execute lightning-fast aggregate queries (e.g., <em>"Show me the P99 latency of all GPT-4o traces containing the tag 'production' over the last 30 days"</em>).</li>
+<li>Run completely <strong>self-hosted and air-gapped</strong> inside your own Kubernetes cluster.</li>
+</ul>
+<h2 id="section-6-llm-observability-checklist">LLM observability checklist</h2>
+<ol>
+<li><strong>Never Run LLM Judges Synchronously in the User Request Path:</strong> Evaluating whether an output is hallucinated using an LLM takes 2–3 seconds. Always run evaluators asynchronously in background queues so your user experiences zero added latency.</li>
+<li><strong>Scrub PII Before Tracing:</strong> Never send raw credit card numbers or Social Security numbers to your trace logs. Use Opik's transform hooks to sanitize PII at the edge.</li>
+<li><strong>Use Golden Datasets Before Model Upgrades:</strong> Never upgrade from <code>gpt-4-turbo</code> to <code>gpt-4o</code> without running an Opik benchmark evaluation against a versioned dataset of 500 verified test cases.</li>
+<li><strong>Track Context Recall Separately from Generation:</strong> If your RAG app fails, 80% of the time it’s a <strong>retrieval problem</strong>, not an LLM problem. Measure whether your vector database returned the right chunks before blaming the model.</li>
+</ol>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>Generative AI does not have to be an unpredictable black box.</p>
+<p>When you instrument your applications with Opik:</p>
+<ul>
+<li>Non-deterministic outputs become <strong>measurable</strong>.</li>
+<li>Agent failures become <strong>debuggable</strong>.</li>
+<li>Production token costs become <strong>transparent</strong>.</li>
+</ul>
+<p><em>What’s the strangest or most expensive LLM hallucination you’ve encountered in production? Are you running evaluations in your CI/CD pipelines yet? Let’s chat in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

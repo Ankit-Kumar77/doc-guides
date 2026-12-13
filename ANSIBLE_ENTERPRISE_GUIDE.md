@@ -1,156 +1,77 @@
-# Ansible — Architecture, Automation Engine, Playbooks, Security & Enterprise Production Operations
+# Ansible Enterprise Guide
 
-> **Document Metadata**
-> - **Author:** Principal Site Reliability Engineer (SRE) & Enterprise Automation Platform Architect
-> - **Target Audience:** Platform Engineers, SREs, Systems Engineers, DevOps Architects, Security Operations
-> - **Status:** Approved / Enterprise Production Standard
-> - **Ansible Core Target:** v2.15+ (Ansible Community Package 8.0+ / AAP 2.4+)
-> - **Confluence Space:** Infrastructure Architecture / Enterprise Automation / Configuration Management
+- **Audience** — Platform Engineers, SREs, Systems Engineers, DevOps Architects, Security Operations
+- **Ansible Core Target** — v2.15+ (Ansible Community Package 8.0+ / AAP 2.4+)
+- **Suggested Confluence location** — Infrastructure Architecture / Enterprise Automation / Configuration Management
 
----
-
-## Executive Summary & Document Map
+## Executive summary
 
 Ansible is an enterprise-grade, agentless IT automation and configuration management platform. Unlike agent-based architectures (Puppet, Chef) or raw bash/SSH scripts, Ansible combines declarative desired-state configuration with deterministic idempotency, executing tasks securely over standard OpenSSH and WinRM protocols.
 
-```
-       +---------------------------------------------------------------------------------+
-       |                                   DOCUMENT MAP                                  |
-       +---------------------------------------------------------------------------------+
-       | 1. Executive Overview                  | 11. Ansible Vault & Secrets Management |
-       | 2. Automation & SSH Fundamentals       | 12. Advanced Execution & Flow Control  |
-       | 3. Architecture & Core Components      | 13. Security Hardening & Zero-Trust    |
-       | 4. Inventory Management Deep Dive      | 14. Testing, Linting & CI/CD Pipelines |
-       | 5. Playbooks, Plays & Task Lifecycle   | 15. Observability & Event-Driven EDA   |
-       | 6. Modules, Plugins & Collections      | 16. Troubleshooting & Incident Runbook |
-       | 7. Variables, Facts & Jinja2 Templates | 17. High Performance, Pipelining & Scale|
-       | 8. Roles & Modular Design Patterns     | 18. Control Planes: AWX & Red Hat AAP  |
-       | 9. Complete Production Playbook YAML   | 19. Common Mistakes & Anti-Patterns    |
-       | 10. Hands-On Implementation Lab        | 20. SRE Production Readiness Checklist |
-       +---------------------------------------------------------------------------------+
-```
-
----
-
-# 1. Executive Overview
+## 1. Executive Overview
 
 ### The Modern Infrastructure Automation Dilemma
+
 Managing hundreds or thousands of heterogeneous nodes (Linux servers, network switches, cloud instances, bare-metal hardware) through ad-hoc bash scripts or manual SSH sessions creates severe operational risks:
+
 1. **Configuration Drift:** Subtle, unrecorded differences between servers lead to "works on node 01, crashes on node 04" outages.
 2. **Lack of Idempotency:** Running a setup script twice can corrupt database configs, duplicate entries, or restart active production processes unnecessarily.
 3. **Agent Sprawl & Maintenance:** Installing, patching, upgrading, and monitoring background daemon agents (e.g., Puppet/Chef agents) introduces security vulnerabilities and resource overhead.
 4. **Audit & Compliance Deficits:** No centralized audit trail of who executed what command, when it was executed, or what exact state change occurred.
 
-```mermaid
-flowchart TD
-    subgraph ControlPlane ["Ansible Control Node (Linux / MacOS / CI Runner)"]
-        Playbook["Playbook / Roles (YAML Desired State)"]
-        Inventory["Inventory (Static / Dynamic Cloud API)"]
-        Engine["Ansible Automation Engine (Python)"]
-        Vault["Ansible Vault / Secrets"]
-    end
+![The Ansible engine reads playbooks, inventory, and secrets. It connects to Linux hosts over SSH and Windows hosts over WinRM, uses network plugins for devices, and runs provider modules against cloud APIs.](assets/ansible-enterprise-guide/diagram-01.png)
 
-    subgraph Transport ["Zero-Agent Secure Transport"]
-        SSH["OpenSSH with ControlMaster & Pipelining"]
-        WinRM["WinRM / PowerShell Remoting"]
-    end
+*Figure 1. Ansible control node, connection methods, and managed systems.*
 
-    subgraph ManagedNodes ["Heterogeneous Managed Fleet (No Agent Daemons Required)"]
-        Node1["Linux Web Nodes (Debian/Ubuntu/RHEL)"]
-        Node2["Database Clusters (PostgreSQL/Redis)"]
-        Node3["Network Appliances (Cisco/Arista/Junos)"]
-        Node4["Cloud APIs (AWS/GCP/Azure)"]
-    end
-
-    Playbook --> Engine
-    Inventory --> Engine
-    Vault --> Engine
-    Engine --> SSH & WinRM
-    SSH --> Node1 & Node2 & Node3
-    WinRM --> Node4
-
-    classDef cp fill:#1a237e,stroke:#3949ab,stroke-width:2px,color:#fff;
-    classDef tp fill:#0d47a1,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    classDef mn fill:#004d40,stroke:#00897b,stroke-width:2px,color:#fff;
-    class ControlPlane cp;
-    class Transport tp;
-    class ManagedNodes mn;
-```
+Ansible selects a connection method for each target. [Ansible connection methods](https://docs.ansible.com/projects/ansible/latest/inventory_guide/connection_details.html) · [Windows Remote Management](https://docs.ansible.com/projects/ansible/latest/os_guide/windows_winrm.html) · [Ansible network automation](https://docs.ansible.com/projects/ansible/latest/network/getting_started/network_differences.html)
 
 ### Core Problems Solved by Ansible
+
 - **Agentless Simplicity:** Relies exclusively on native OpenSSH (Linux/Unix) or WinRM (Windows) plus standard Python. Zero daemons to manage or patch.
 - **Strict Idempotency:** Tasks describe the *desired end-state* rather than execution steps. If a file already has the correct content or a service is already running, Ansible reports `ok` (green) and makes zero changes.
 - **Self-Documenting Human-Readable Syntax:** Playbooks written in clean, declarative YAML serve as living documentation of system state.
 - **Single Tool Across Hybrid Infrastructure:** Orchestrates bare metal, hypervisors, cloud instances, network switches, container runtimes, and Kubernetes clusters.
 
----
-
-# 2. Automation & SSH Fundamentals
+## 2. Automation & SSH Fundamentals
 
 ### 1. Configuration Management vs. Provisioning vs. Orchestration
+
 Enterprise platform engineering relies on distinct tools across the lifecycle:
 
-```
-+-------------------------------------------------------------------------------------------------------+
-|                                  INFRASTRUCTURE AUTOMATION SPECTRUM                                   |
-+---------------------+-----------------------------+-----------------------------+---------------------+
-| CATEGORY            | PRIMARY PURPOSE             | TOOL EXAMPLES               | ANSIBLE'S ROLE      |
-+---------------------+-----------------------------+-----------------------------+---------------------+
-| **Provisioning**    | Creates raw compute/cloud   | Terraform, OpenTofu,        | Can provision, but  |
-|                     | resources (VPCs, VMs, disks)| AWS CloudFormation, Pulumi  | best paired with Tf |
-| **Config Mgmt**     | Configures OS, installs pkgs| **Ansible**, Puppet,        | Industry standard   |
-|                     | hardening, app configuration| Chef, SaltStack             | agentless choice    |
-| **Orchestration**   | Container lifecycle, scaling| Kubernetes, Nomad, Docker   | Deploys & manages   |
-|                     | service discovery, healing  | Swarm                       | K8s host foundations|
-+---------------------+-----------------------------+-----------------------------+---------------------+
-```
+| CATEGORY | PRIMARY PURPOSE | TOOL EXAMPLES | ANSIBLE'S ROLE |
+| --- | --- | --- | --- |
+| **Provisioning** | Creates raw compute/cloud resources (VPCs, VMs, disks) | Terraform, OpenTofu, AWS CloudFormation, Pulumi | Can provision, but best paired with Tf |
+| **Config Mgmt** | Configures OS, installs pkgs hardening, app configuration | **Ansible**, Puppet, Chef, SaltStack | Industry standard agentless choice |
+| **Orchestration** | Container lifecycle, scaling service discovery, healing | Kubernetes, Nomad, Docker Swarm | Deploys & manages K8s host foundations |
 
 ### 2. Imperative vs. Declarative Execution
+
 - **Imperative (Bash/Python script):** *"Append `AllowUsers admin` to `/etc/ssh/sshd_config` and run `systemctl restart sshd`."* (If run 5 times, it appends 5 duplicate lines and triggers 5 service restarts).
 - **Declarative (Ansible):** *"Ensure line `AllowUsers admin` exists in `/etc/ssh/sshd_config`. If and only if the file was modified, notify the handler to restart `sshd`."*
 
 ### 3. Idempotency Explained
+
 An operation is **idempotent** if running it once yields the desired state, and running it $N$ subsequent times leaves the system in that exact same state with zero side effects.
 
-$$\text{State}_{0} \xrightarrow{\text{Run 1 (changed)}} \text{State}_{\text{desired}} \xrightarrow{\text{Run 2 (ok)}} \text{State}_{\text{desired}} \xrightarrow{\text{Run } N\text{ (ok)}} \text{State}_{\text{desired}}$$
+Initial state → first run applies changes → desired state → subsequent runs report `ok` while the state matches.
 
 ### 4. Push vs. Pull Architectures
-- **Pull Architecture (Puppet, Chef):** Managed nodes run a local daemon that wakes up periodically (e.g., every 30 minutes) and queries a central server for updates. 
+
+- **Pull Architecture (Puppet, Chef):** Managed nodes run a local daemon that wakes up periodically (e.g., every 30 minutes) and queries a central server for updates.
   * *Downside:* Delayed rollouts, difficult to orchestrate ordered cross-node steps (e.g., stop app -> migrate DB -> start app).
 - **Push Architecture (Ansible):** The Control Node reaches out directly to targets on-demand over SSH in real time.
   * *Advantage:* Immediate deployment, strict orchestration ordering, zero daemon resource overhead.
 
----
-
-# 3. Core Architecture & Component Deep Dive
+## 3. Core Architecture & Component Deep Dive
 
 Ansible does **not** interpret your playbooks line-by-line remotely. Instead, it generates isolated, self-contained Python programs locally, uploads them to the target node, executes them in a sandboxed temporary directory, and captures JSON output.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor SRE as SRE / CI Runner
-    participant CN as Ansible Control Node
-    participant SSH as OpenSSH Transport
-    participant Target as Managed Target Node
-    participant OS as Target Operating System
+![Core Architecture & Component Deep Dive (sequence)](assets/ansible-enterprise-guide/diagram-02.png)
 
-    SRE->>CN: ansible-playbook -i inventory.ini site.yml
-    Note over CN: 1. Evaluates Inventory & Host Variables<br/>2. Compiles Jinja2 templates<br/>3. Synthesizes task into self-contained Python module snippet
-    CN->>SSH: Connect via ControlMaster multiplexed socket
-    SSH->>Target: Creates /home/ansible/.ansible/tmp/
-    CN->>SSH: SFTP / SCP zipped module payload
-    SSH->>Target: Write & chmod +x payload
-    CN->>SSH: Execute: /usr/bin/python3 <payload>.py
-    Target->>OS: Inspects state, applies changes if needed
-    OS-->>Target: Return code + JSON result
-    Target->>SSH: Emits JSON stdout: {"changed": true, "msg": "installed"}
-    SSH->>CN: Return execution result
-    Target->>Target: Automatically deletes temporary directory
-    Note over CN: Evaluates handlers, logs RED status, advances to next host
-```
+*Figure 2. Core Architecture & Component Deep Dive (sequence).*
 
 ### Key Components
+
 1. **Control Node:** Any machine with Python 3.9+ and OpenSSH installed (Linux, macOS, WSL2, CI container). *Windows cannot act as a control node.*
 2. **Managed Nodes:** Any Linux/Unix, Windows, or network device with an SSH/WinRM daemon and standard Python 3.
 3. **Inventory:** High-level topology cataloging hosts, groups, environment tiers, and connection parameters.
@@ -158,9 +79,7 @@ sequenceDiagram
 5. **Plugins:** Code that augments Ansible core functionality (connection plugins, callback loggers, lookup plugins, filter plugins).
 6. **Collections:** The modern distribution format for packaging modules, roles, and plugins (e.g., `community.general`, `amazon.aws`, `cisco.ios`).
 
----
-
-# 4. Inventory Management Deep Dive
+## 4. Inventory Management Deep Dive
 
 The inventory defines *what* machines Ansible operates on. It can be declared as static files or generated dynamically via cloud APIs.
 
@@ -200,6 +119,7 @@ environment=production
 ```
 
 ### 2. Group Variables & Host Variables Hierarchy
+
 Instead of cluttering inventories with variables, production environments use the `group_vars/` and `host_vars/` directory structure alongside the inventory:
 
 ```
@@ -216,6 +136,7 @@ project-root/
 ```
 
 ### 3. Dynamic Cloud Inventories
+
 In elastic cloud environments (AWS EC2 Auto Scaling, GCP Compute, Azure Scale Sets), static IPs become obsolete in minutes. Ansible supports dynamic inventory plugins that query cloud APIs in real-time.
 
 ```yaml
@@ -241,43 +162,19 @@ Verify dynamic inventory discovery:
 ansible-inventory -i aws_ec2.yml --graph
 ```
 
----
+## 5. Playbooks, Plays, and Task Lifecycle
 
-# 5. Playbooks, Plays, and Task Lifecycle
+A **Playbook** is a YAML document containing one or more **Plays**.
 
-A **Playbook** is a YAML document containing one or more **Plays**. 
 - A **Play** maps a group of managed hosts to an ordered list of **Tasks**.
 - A **Task** invokes a specific Ansible **Module** with defined parameters.
 
-```mermaid
-flowchart TD
-    subgraph Playbook ["Playbook: site.yml"]
-        subgraph Play1 ["Play 1: Configure Database Hosts (hosts: database)"]
-            T1["Task 1: Install PostgreSQL Packages"]
-            T2["Task 2: Template postgresql.conf (notifies: restart postgres)"]
-            T3["Task 3: Ensure PostgreSQL Service is Started"]
-            H1["Handler: restart postgres (Runs only if Task 2 changed)"]
-        end
+![Playbooks Plays and Task Lifecycle (flow diagram). Shows Playbook: site.yml; Play 1: Configure Database Hosts (hosts: database); Task 1: Install PostgreSQL Packages; Task 2: Template postgresql.conf (notifies: restart postgres).](assets/ansible-enterprise-guide/diagram-03.png)
 
-        subgraph Play2 ["Play 2: Configure Web Servers (hosts: webservers)"]
-            T4["Task 4: Pull Application Docker Images"]
-            T5["Task 5: Start Application Containers"]
-        end
-    end
-
-    T1 --> T2 --> T3
-    T2 -.->|Notifies| H1
-    T3 --> H1
-    H1 --> Play2
-    T4 --> T5
-
-    classDef p1 fill:#1a237e,stroke:#3949ab,stroke-width:2px,color:#fff;
-    classDef p2 fill:#004d40,stroke:#00796b,stroke-width:2px,color:#fff;
-    class Play1 p1;
-    class Play2 p2;
-```
+*Figure 3. Playbooks Plays and Task Lifecycle (flow diagram).*
 
 ### Handlers: Conditional State Enforcement
+
 Handlers are special tasks that execute **only once at the end of a play**, and **only if a preceding task reported a `changed` state**:
 
 ```yaml
@@ -301,11 +198,10 @@ handlers:
 
 If the template file is identical to the target file on disk, Ansible returns `ok`, skips the notification, and NGINX is **never restarted**, guaranteeing zero unnecessary service interruption.
 
----
-
-# 6. Modules & Collections Deep Dive
+## 6. Modules & Collections Deep Dive
 
 ### The Transition to Ansible Collections (FQCN)
+
 Prior to Ansible 2.10, all modules were bundled into one giant monolithic git repository. Today, Ansible uses **Fully Qualified Collection Names (FQCN)**:
 
 ```yaml
@@ -322,6 +218,7 @@ Prior to Ansible 2.10, all modules were bundled into one giant monolithic git re
 ```
 
 ### Essential Production Collections
+
 - `ansible.builtin`: Standard core modules (file, copy, template, service, systemd, apt, yum, user).
 - `community.general`: Community-maintained modules (ufw, lxd, supervisor, git).
 - `amazon.aws` / `azure.azcollection` / `google.cloud`: Cloud infrastructure APIs.
@@ -341,31 +238,21 @@ collections:
 ansible-galaxy collection install -r collections/requirements.yml
 ```
 
----
-
-# 7. Variables, Facts & Jinja2 Templating
+## 7. Variables, Facts & Jinja2 Templating
 
 ### 1. The Variable Precedence Hierarchy
+
 When multiple sources define the same variable name, Ansible resolves the conflict using a strict 22-step precedence order. The most critical tiers (from lowest to highest precedence) are:
 
-```
-[Lowest Precedence]
- 1. Role defaults (roles/<role>/defaults/main.yml)
- 2. Inventory group_vars/all
- 3. Inventory group_vars/<group_name>
- 4. Inventory host_vars/<hostname>
- 5. Playbook host_vars and group_vars
- 6. Role variables (roles/<role>/vars/main.yml)
- 7. Play variables (vars: in playbook)
- 8. Task variables (vars: inside a task)
- 9. Extra vars (-e "key=value" passed via CLI)
-[Highest Precedence - Always Wins]
-```
+![1. The Variable Precedence Hierarchy](assets/ansible-enterprise-guide/illustration-01.png)
+
+*Figure 4. 1. The Variable Precedence Hierarchy.*
 
 > [!TIP]
 > **Production Best Practice:** Place default fallback values in `roles/<role>/defaults/main.yml`. Put immutable role constants in `roles/<role>/vars/main.yml`. Reserve `-e` (extra vars) strictly for CI/CD run-time overrides.
 
 ### 2. Fact Gathering (`setup` module)
+
 At the start of every play, Ansible automatically interrogates the target node and gathers system metadata ("Facts"):
 
 ```bash
@@ -374,12 +261,14 @@ ansible -i hosts.ini web01 -m ansible.builtin.setup
 ```
 
 Facts provide dynamic variables like:
+
 - `ansible_facts['distribution']`: e.g., `"Ubuntu"`, `"RedHat"`, `"Debian"`
 - `ansible_facts['default_ipv4']['address']`: Node's primary private IP
 - `ansible_facts['processor_vcpus']`: Total CPU cores (used to dynamically tune worker threads)
 - `ansible_facts['memtotal_mb']`: Total RAM in megabytes (used for database buffer pool tuning)
 
 ### 3. Dynamic Jinja2 Templating
+
 Ansible uses the Jinja2 template engine to render dynamic configuration files:
 
 ```jinja2
@@ -412,9 +301,7 @@ http {
 }
 ```
 
----
-
-# 8. Roles & Reusable Architecture
+## 8. Roles & Reusable Architecture
 
 An Ansible **Role** is a standardized directory structure that packages tasks, handlers, variables, defaults, templates, and files into a shareable, testable architectural unit.
 
@@ -457,9 +344,7 @@ roles/security_baseline/
     - role: nginx_edge_proxy
 ```
 
----
-
-# 9. Complete Production Playbook YAML Breakdown
+## 9. Complete Production Playbook YAML Breakdown
 
 Below is a production-grade playbook that deploys and configures a resilient, hardened NGINX proxy pool with dynamic backend discovery, handlers, and strict error handling.
 
@@ -539,39 +424,23 @@ Below is a production-grade playbook that deploys and configures a resilient, ha
 ```
 
 ### Line-by-Line Technical Analysis
+
 - `become: true`: Escapes execution via `sudo` to root privileges.
 - `serial: "50%"`: Executes across 50% of the fleet at a time, preventing total downtime during rolling upgrades.
 - `ansible.builtin.assert`: Fails fast before changes occur if the host is running an unsupported OS or lacks required RAM.
 - `validate: "nginx -t -c %s"`: **Critical SRE Safety Net.** Ansible renders the template to a hidden temporary file, runs the validation command against it, and *only* copies it to `/etc/nginx/nginx.conf` if the syntax check passes cleanly.
 - `retries: 3 / until`: Built-in active health check ensuring the node is responding to traffic before moving to the next batch.
 
----
-
-# 10. Hands-On Implementation Lab
+## 10. Hands-On Implementation Lab
 
 This reproducible lab spins up an isolated testbed using local Docker containers to simulate a control node and three managed target nodes (`web-01`, `web-02`, and `db-01`).
 
-```mermaid
-flowchart TD
-    subgraph LocalMachine ["Your Local Workstation"]
-        Docker["Docker Engine / Podman"]
-    end
+![Hands-On Implementation Lab (flow diagram). Shows Your Local Workstation; Docker Engine / Podman; Simulated Infrastructure Network (ansible-lab-net); web-01 (Ubuntu 22.04 + SSH).](assets/ansible-enterprise-guide/diagram-04.png)
 
-    subgraph Containers ["Simulated Infrastructure Network (ansible-lab-net)"]
-        Node1["web-01 (Ubuntu 22.04 + SSH)"]
-        Node2["web-02 (Ubuntu 22.04 + SSH)"]
-        Node3["db-01 (Rocky Linux 9 + SSH)"]
-    end
-
-    Docker --> Node1 & Node2 & Node3
-
-    classDef host fill:#263238,stroke:#455a64,stroke-width:2px,color:#fff;
-    classDef node fill:#004d40,stroke:#00796b,stroke-width:2px,color:#fff;
-    class LocalMachine host;
-    class Containers node;
-```
+*Figure 5. Hands-On Implementation Lab (flow diagram).*
 
 ### Step 1: Create the Local Lab Environment
+
 Create a `Dockerfile` to produce standardized SSH-enabled target nodes:
 
 ```dockerfile
@@ -599,6 +468,7 @@ docker run -d --name db-01 --network ansible-lab-net -p 2203:22 ansible-target
 ```
 
 ### Step 2: Configure Ansible Lab Inventory
+
 Create `lab-inventory.ini`:
 
 ```ini
@@ -630,6 +500,7 @@ ansible -i lab-inventory.ini webservers -a "uptime"
 ```
 
 ### Step 4: Execute a Multi-Node Playbook
+
 Create `deploy-lab.yml`:
 
 ```yaml
@@ -665,26 +536,13 @@ docker rm -f web-01 web-02 db-01
 docker network rm ansible-lab-net
 ```
 
----
-
-# 11. Ansible Vault & Secrets Management
+## 11. Ansible Vault & Secrets Management
 
 Hardcoding API tokens, database passwords, or private SSL keys inside Git repositories is an immediate security compliance failure. **Ansible Vault** encrypts sensitive YAML variables, files, or strings with AES-256 encryption.
 
-```
-+-------------------------------------------------------------------------------------------------------+
-|                                    ANSIBLE VAULT ENCRYPTION FLOW                                      |
-+-------------------------------------------------------------------------------------------------------+
- Cleartext YAML:
-   db_root_password: "SuperSecretPassword123!"
-        |
-        v [ ansible-vault encrypt_string --name 'db_root_password' ]
- Encrypted Ciphertext:
-   db_root_password: !vault |
-          $ANSIBLE_VAULT;1.1;AES256
-          36646561663162386438643831326462376261313337346162633834613233346538393963663738
-          3965313835613437633633633462613133633230613266300a356230623537383965646366623661
-```
+![Ansible Vault encryption flow](assets/ansible-enterprise-guide/illustration-02.png)
+
+*Figure 6. Ansible Vault encryption flow.*
 
 ### Vault Operations Runbook
 ```bash
@@ -702,6 +560,7 @@ ansible-vault rekey inventories/production/group_vars/database_secrets.yml
 ```
 
 ### Production CI/CD Vault Password Integration
+
 Never enter vault passwords interactively in production pipelines. Use secure password files or Vault IDs:
 
 ```bash
@@ -710,13 +569,12 @@ ansible-playbook -i production/hosts.ini site.yml \
   --vault-password-file /usr/local/bin/fetch-vault-secret.sh
 ```
 
----
-
-# 12. Advanced Execution & Flow Control
+## 12. Advanced Execution & Flow Control
 
 Enterprise scale demands granular control over how tasks execute across fleets.
 
 ### 1. Rolling Deployments with `serial`
+
 Prevent cluster outages by batching execution:
 
 ```yaml
@@ -729,28 +587,12 @@ Prevent cluster outages by batching execution:
 ```
 
 ### 2. Task Delegation (`delegate_to`)
+
 Often, configuring a host requires an operation on a different machine (e.g., removing a server from an F5 or AWS load balancer pool before upgrading, then adding it back):
 
-```mermaid
-flowchart LR
-    Node["Target Node: web-01"]
-    LB["AWS Load Balancer / Consul"]
+![Task Delegation (delegate_to) (flow diagram). Shows Target Node: web-01; AWS Load Balancer / Consul; Task on web-01; Deregister from LB Pool\n(delegate_to: localhost / cloud_api).](assets/ansible-enterprise-guide/diagram-05.png)
 
-    subgraph TaskStep ["Task on web-01"]
-        D1["Deregister from LB Pool\n(delegate_to: localhost / cloud_api)"]
-        D2["Apply software upgrades locally on web-01"]
-        D3["Register back to LB Pool\n(delegate_to: localhost / cloud_api)"]
-    end
-
-    D1 -.->|API Call| LB
-    D2 --> Node
-    D3 -.->|API Call| LB
-
-    classDef host fill:#004d40,stroke:#00796b,stroke-width:2px,color:#fff;
-    classDef lb fill:#1a237e,stroke:#3949ab,stroke-width:2px,color:#fff;
-    class Node host;
-    class LB lb;
-```
+*Figure 7. Task Delegation (delegate_to) (flow diagram).*
 
 ```yaml
 tasks:
@@ -774,29 +616,16 @@ tasks:
     delegate_to: localhost
 ```
 
----
-
-# 13. Security Hardening & Zero-Trust Architecture
+## 13. Security Hardening & Zero-Trust Architecture
 
 The Ansible Control Node has administrative access to your entire infrastructure. A compromise here is a complete estate takeover.
 
-```mermaid
-flowchart TD
-    subgraph HardeningPerimeter ["Control Node Security Posture"]
-        SA["Dedicated Service Account (No Human Root Logins)"]
-        SSHKey["ED25519 SSH Keys Stored in HSM / Vault"]
-        Sudoers["Scoped sudoers Rules (Least Privilege)"]
-        Sign["Signed Collections & Checksums"]
-    end
+![Security Hardening & Zero-Trust Architecture (flow diagram). Shows Control Node Security Posture; Dedicated Service Account (No Human Root Logins); ED25519 SSH Keys Stored in HSM / Vault; Scoped sudoers Rules (Least Privilege).](assets/ansible-enterprise-guide/diagram-06.png)
 
-    HardeningPerimeter --> SSH["Encrypted SSH Session"]
-    SSH --> TargetNode["Target Managed Node"]
-
-    classDef sec fill:#b71c1c,stroke:#e53935,stroke-width:2px,color:#fff;
-    class HardeningPerimeter sec;
-```
+*Figure 8. Security Hardening & Zero-Trust Architecture (flow diagram).*
 
 ### 1. Minimal-Privilege Sudoers Configuration
+
 Never grant `ALL=(ALL) NOPASSWD: ALL` across production nodes. Restrict automation accounts to the exact binaries required:
 
 ```sudoers
@@ -805,6 +634,7 @@ automation_svc ALL=(ALL) NOPASSWD: /usr/bin/systemctl, /usr/bin/apt-get, /usr/bi
 ```
 
 ### 2. Strict Host Key Checking
+
 Disabling host key checking (`host_key_checking = False`) exposes the fleet to Man-in-the-Middle (MITM) attacks. In production, pre-populate `known_hosts` or leverage an SSH Certificate Authority (CA).
 
 ```ini
@@ -816,31 +646,23 @@ host_key_checking = True
 ssh_args = -o StrictHostKeyChecking=yes -o CertificateFile=/etc/ssh/automation-cert.pub
 ```
 
----
-
-# 14. Testing, Linting & CI/CD Pipelines
+## 14. Testing, Linting & CI/CD Pipelines
 
 Production Ansible repositories must undergo the same CI/CD testing rigors as application software.
 
-```mermaid
-flowchart LR
-    GitPush["Git Push / PR"] --> Lint["Step 1: ansible-lint & yamllint"]
-    Lint --> Syntax["Step 2: ansible-playbook --syntax-check"]
-    Syntax --> Molecule["Step 3: Molecule Test in Docker/Podman"]
-    Molecule --> Idempotence["Step 4: Idempotence Verification (0 changes on rerun)"]
-    Idempotence --> ProdDeploy["Step 5: Staged Production Rollout"]
+![Testing Linting & CI/CD Pipelines (flow diagram). Shows Git Push / PR; Step 1: ansible-lint & yamllint; Step 2: ansible-playbook --syntax-check; Step 3: Molecule Test in Docker/Podman.](assets/ansible-enterprise-guide/diagram-07.png)
 
-    classDef ci fill:#1565c0,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    class GitPush,Lint,Syntax,Molecule,Idempotence,ProdDeploy ci;
-```
+*Figure 9. Testing Linting & CI/CD Pipelines (flow diagram).*
 
 ### 1. Automated Linting (`ansible-lint`)
+
 Detects security bugs, deprecated modules, and anti-patterns:
 ```bash
 ansible-lint site.yml roles/
 ```
 
 ### 2. Integration Testing with Molecule
+
 Molecule automatically spins up a clean Docker, Podman, or cloud instance, applies your role, tests that services are listening, and **runs a second time to assert that zero changes occurred (Idempotency Test)**.
 
 ```yaml
@@ -860,9 +682,7 @@ verifier:
   name: testinfra
 ```
 
----
-
-# 15. Observability, Logging & Event-Driven Ansible (EDA)
+## 15. Observability, Logging & Event-Driven Ansible (EDA)
 
 Ansible supports **Callback Plugins** to emit structured JSON execution logs into Datadog, Prometheus, Slack, or Elasticsearch.
 
@@ -874,39 +694,20 @@ callbacks_enabled = ansible.posix.profile_tasks, ansible.posix.timer, community.
 ```
 
 ### Event-Driven Ansible (EDA)
-The modern evolution of automation is shifting from scheduled cron jobs to **reactive, event-driven remediation**. 
 
-```mermaid
-flowchart LR
-    Alert["Alert Triggered: Kafka / Alertmanager\n(e.g., Disk Full on web-02)"] --> EDA["Event-Driven Ansible Rulebook Engine"]
-    EDA --> Action["Executes Targeted Playbook:\nroles/disk_remediation.yml"]
-    Action --> Fixed["Disk Cleaned & Alert Resolved in <5 Seconds"]
+The modern evolution of automation is shifting from scheduled cron jobs to **reactive, event-driven remediation**.
 
-    classDef eda fill:#4a148c,stroke:#7b1fa2,stroke-width:2px,color:#fff;
-    class Alert,EDA,Action,Fixed eda;
-```
+![Event-Driven Ansible (EDA) (flow diagram). Shows Alert Triggered: Kafka / Alertmanager\n(e.g., Disk Full on web-02); Event-Driven Ansible Rulebook Engine; Executes Targeted Playbook:\nroles/disk_remediation.yml; Disk Cleaned & Alert Resolved in <5 Seconds.](assets/ansible-enterprise-guide/diagram-08.png)
 
----
+*Figure 10. Event-Driven Ansible (EDA) (flow diagram).*
 
-# 16. Troubleshooting & Incident Response Runbook
+## 16. Troubleshooting & Incident Response Runbook
 
 When an automation job fails during a production incident, use this diagnostic decision tree:
 
-```mermaid
-flowchart TD
-    Fail["Playbook Execution Fails"] --> Type{Error Type?}
-    
-    Type -->|UNREACHABLE| Unreach["Check: SSH Port 22, Firewalls, Private Key Permissions"]
-    Type -->|PERMISSION DENIED| Perm["Check: become: true, sudoers config, passwordless sudo"]
-    Type -->|CHANGED ON SECOND RUN| NonIdem["Bug: Shell/Command module used without creates/removes"]
-    Type -->|SYNTAX ERROR| Synt["Run: ansible-lint, verify YAML indentation (spaces vs tabs)"]
-    Type -->|MODULE ERROR| ModErr["Rerun with: ansible-playbook -vvvv (Inspect raw Python trace)"]
+![Troubleshooting & Incident Response Runbook (flow diagram). Shows Playbook Execution Fails; Check: SSH Port 22, Firewalls, Private Key Permissions; Check: become: true, sudoers config, passwordless sudo; Bug: Shell/Command module used without creates/removes.](assets/ansible-enterprise-guide/diagram-09.png)
 
-    classDef root fill:#b71c1c,stroke:#e53935,stroke-width:2px,color:#fff;
-    classDef diag fill:#0d47a1,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    class Fail root;
-    class Unreach,Perm,NonIdem,Synt,ModErr diag;
-```
+*Figure 11. Troubleshooting & Incident Response Runbook (flow diagram).*
 
 ### Diagnostic Command Reference
 
@@ -927,9 +728,7 @@ ansible-playbook -i hosts.ini site.yml --step
 ansible-playbook -i hosts.ini site.yml --limit "web-01"
 ```
 
----
-
-# 17. High Performance, Pipelining & Scale
+## 17. High Performance, Pipelining & Scale
 
 Managing 10,000+ nodes requires optimizing Ansible's transport stack to eliminate SSH connection latency.
 
@@ -949,43 +748,25 @@ control_path = %(directory)s/ansible-ssh-%%h-%%p-%%r
 ```
 
 ### Performance Impact of Pipelining & ControlMaster
+
 - **Standard Execution:** Opens an SSH connection, creates a directory, opens a 2nd connection to upload, opens a 3rd to execute, opens a 4th to delete. (4 round-trip handshakes per task).
 - **Pipelining + ControlMaster:** Keeps a persistent master SSH socket alive. Pipes Python code directly into the remote Python interpreter via stdin. **Yields a 400%–800% reduction in playbook runtime.**
 
----
-
-# 18. Enterprise Control Planes: AWX & Red Hat AAP
+## 18. Enterprise Control Planes: AWX & Red Hat AAP
 
 At enterprise scale, running Ansible from personal laptops or ad-hoc CLI sessions is forbidden due to compliance and security constraints.
 
-```mermaid
-flowchart TD
-    subgraph EnterpriseAAP ["Red Hat AAP / AWX Platform"]
-        UI["Web UI & REST API"]
-        RBAC["LDAP / OIDC / SAML Single Sign-On"]
-        CredentialStore["Encrypted Credential Locker"]
-        Workflows["Visual Workflow Pipeline DAGs"]
-        EE["Containerized Execution Environments (Podman/K8s)"]
-    end
+![Enterprise Control Planes AWX & Red Hat AAP (flow diagram). Shows Red Hat AAP / AWX Platform; Web UI & REST API; LDAP / OIDC / SAML Single Sign-On; Encrypted Credential Locker.](assets/ansible-enterprise-guide/diagram-10.png)
 
-    DevOps["Platform Engineer"] --> UI
-    UI --> Workflows
-    Workflows --> EE
-    CredentialStore -.->|Injects keys at runtime| EE
-    EE --> ManagedFleet["5,000+ Production Managed Nodes"]
-
-    classDef aap fill:#b71c1c,stroke:#d32f2f,stroke-width:2px,color:#fff;
-    class EnterpriseAAP aap;
-```
+*Figure 12. Enterprise Control Planes AWX & Red Hat AAP (flow diagram).*
 
 ### Key Capabilities
+
 - **Execution Environments (EE):** Packages Ansible Core, collections, and Python dependencies inside standard OCI containers, eliminating "dependency hell" on control nodes.
 - **Role-Based Access Control (RBAC):** Allows junior developers to run approved playbooks against production with a single button click *without ever having access to the underlying SSH keys or root credentials*.
 - **Comprehensive Audit Trail:** Captures every task execution, parameter, change log, and return code in an immutable audit ledger for SOC2/ISO-27001 compliance.
 
----
-
-# 19. Common Mistakes & Anti-Patterns
+## 19. Common Mistakes & Anti-Patterns
 
 | Anti-Pattern | Operational Risk | Architectural Fix |
 | :--- | :--- | :--- |
@@ -995,35 +776,31 @@ flowchart TD
 | **Omitting `--diff` and `--check` Testing** | Blind updates apply unreviewed configuration changes directly to production. | Always run CI checks with `--diff` to inspect exact line-by-line file changes before merging. |
 | **Massive Monolithic Playbooks** | Impossible to test, maintain, or reuse across teams. | Deconstruct into modular **Roles** and standalone Collections. |
 
----
-
-# 20. SRE Production Readiness Checklist
+## 20. SRE Production Readiness Checklist
 
 Before rolling any playbook or automation role into production infrastructure, verify every gate:
 
-```
-+----------------------------------------------------------------------------------------------------+
-|                               SRE ANSIBLE PRODUCTION READINESS GATE                                |
-+----------------------------------------------------------------------------------------------------+
-```
-
 ### 1. Code Quality & Standards
+
 - [ ] Code passes `ansible-lint` with zero errors or warnings.
 - [ ] All tasks use Fully Qualified Collection Names (`ansible.builtin.*`).
 - [ ] Tasks are strictly idempotent (verified by running twice with 0 changes on second execution).
 - [ ] File modifications use the `validate:` parameter where applicable (e.g., `nginx -t`, `sshd -t`).
 
 ### 2. Secrets & Credential Security
+
 - [ ] Zero cleartext passwords, API tokens, or private keys exist in the repository.
 - [ ] All sensitive strings or files are encrypted using `ansible-vault` with AES-256.
 - [ ] SSH authentication uses modern ED25519 keys with restricted `sudoers` policies.
 
 ### 3. Resilience & Blast Radius Control
+
 - [ ] Multi-node playbooks declare `serial` batching to ensure zero-downtime rolling updates.
 - [ ] Critical tasks declare `failed_when:` and `retries:` to tolerate transient network hiccups.
 - [ ] Service restarts are isolated strictly inside `handlers`, not main task lists.
 
 ### 4. Performance & Scalability
+
 - [ ] SSH `pipelining = True` and `ControlMaster` are enabled in `ansible.cfg`.
 - [ ] Execution concurrency (`forks`) is tuned to available control node CPU and RAM.
 - [ ] Fact caching is enabled to prevent redundant discovery queries across repeated plays.

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chaos Engineering in Practice: Testing How Systems Fail</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../CHAOS_ENGINEERING_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Chaos Engineering in Practice: Testing How Systems Fail</h1>
+    <p class="lede" id="subtitle">Design controlled failure experiments with steady-state metrics, scoped fault injection, and clear abort criteria.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-why-test-failure-deliberately">Why test failure deliberately</a></li><li><a href="#section-2-five-steps-for-a-controlled-experiment">Five steps for a controlled experiment</a></li><li><a href="#section-3-how-chaos-mesh-injects-faults">How Chaos Mesh injects faults</a></li><li><a href="#section-4-abort-criteria-and-recovery">Abort criteria and recovery</a></li><li><a href="#section-5-anatomy-of-a-chaos-mesh-experiment">Anatomy of a Chaos Mesh experiment</a></li><li><a href="#section-6-operational-safeguards">Operational safeguards</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/chaos-engineering-medium-article/cover.png"><img alt="Chaos engineering — A controlled failure experiment. Measure steady state → Inject a scoped fault → Verify recovery." loading="lazy" src="../../assets/chaos-engineering-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/chaos-engineering-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>Chaos engineering — A controlled failure experiment. Measure steady state → Inject a scoped fault → Verify recovery.</p></details></div></figcaption></figure>
+<p>Imagine your building's fire alarm system.</p>
+<p>Would you wait for an actual three-alarm blaze to discover whether the emergency water sprinklers work, whether the fire doors lock properly, or whether the emergency exits are blocked?</p>
+<p>Of course not.</p>
+<p>You conduct <strong>planned, controlled fire drills in broad daylight</strong>. You test the alarms while everyone is awake, fully alert, and ready to observe.</p>
+<p>Yet, in software engineering, thousands of organizations do the exact opposite:</p>
+<p>They spend millions on multi-region cloud architectures, circuit breakers, and database replicas. But they <strong>never test what happens when those systems fail</strong>.</p>
+<p>They wait for an unannounced fiber cut or AWS datacenter outage at 3:15 AM on a Sunday to discover that their secondary read-replica was misconfigured and their automated failover never worked in the first place.</p>
+<p><strong>This is the failure of hope-based reliability.</strong></p>
+<p>Enter <strong>Chaos Engineering</strong>: the proactive discipline of injecting controlled failures into distributed systems to prove that automated self-healing mechanisms actually work.</p>
+<p>Here is how modern platform engineers run Chaos Engineering without destroying production.</p>
+<h2 id="section-1-why-test-failure-deliberately">Why test failure deliberately</h2>
+<p>Many engineers assume Chaos Engineering means <em>"letting loose a bunch of wild monkeys to break things randomly."</em></p>
+<p>That is completely wrong.</p>
+<p><strong>Chaos Engineering is a Vaccine.</strong></p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/chaos-engineering-medium-article/illustration-01.png"><img alt="The chaos engineering vaccine analogy" loading="lazy" src="../../assets/chaos-engineering-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. The chaos engineering vaccine analogy.</p><div class="image-meta"><a download="" href="../../assets/chaos-engineering-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>The chaos engineering vaccine analogy</p></details></div></figcaption></figure>
+
+<p>You don't infect a sick patient with a deadly disease. You take a <strong>healthy, steady-state system</strong>, inject a <strong>micro-dose of controlled turbulence</strong>, and observe whether its architectural defenses respond as intended.</p>
+<h2 id="section-2-five-steps-for-a-controlled-experiment">Five steps for a controlled experiment</h2>
+<p>Chaos Engineering is an empirical science. Every experiment follows a strict scientific formula:</p>
+<figure data-file="illustration-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/chaos-engineering-medium-article/illustration-02.png"><img alt="The 5-step scientific chaos method" loading="lazy" src="../../assets/chaos-engineering-medium-article/illustration-02.png"/></a><figcaption><p data-caption="">Figure 2. The 5-step scientific chaos method.</p><div class="image-meta"><a download="" href="../../assets/chaos-engineering-medium-article/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>The 5-step scientific chaos method</p></details></div></figcaption></figure>
+
+<p>If your hypothesis holds true, <strong>your confidence in the system increases.</strong></p>
+<p>If your hypothesis fails, <strong>congratulations! You just found a critical production vulnerability during a controlled test on a Tuesday afternoon</strong>, instead of during a holiday shopping rush.</p>
+<h2 id="section-3-how-chaos-mesh-injects-faults">How Chaos Mesh injects faults</h2>
+<p>How do you inject failures into a running Kubernetes cluster without modifying application source code?</p>
+<p>The cloud-native CNCF standard is <strong>Chaos Mesh</strong>.</p>
+<p>Chaos Mesh deploys a daemon on every physical node. It hooks directly into the Linux kernel using <strong>eBPF</strong> and <strong>Traffic Control (<code>tc</code>)</strong>:</p>
+<figure data-file="diagram-01.png" data-marker="FIGURE 3 PNG"><a href="../../assets/chaos-engineering-medium-article/diagram-01.png"><img alt="How Chaos Mesh injects faults (flow diagram). Shows SRE applies NetworkChaos YAML; Chaos Controller; chaos-daemon (Node Agent); Target Application Pod." loading="lazy" src="../../assets/chaos-engineering-medium-article/diagram-01.png"/></a><figcaption><p data-caption="">Figure 3. How Chaos Mesh injects faults (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/chaos-engineering-medium-article/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>How Chaos Mesh injects faults (flow diagram). Shows SRE applies NetworkChaos YAML; Chaos Controller; chaos-daemon (Node Agent); Target Application Pod.</p></details></div></figcaption></figure>
+
+<p>You can simulate almost any real-world failure with a simple YAML manifest:</p>
+<ul>
+<li><strong><code>NetworkChaos</code>:</strong> Simulates packet loss, latency jitter, and cross-AZ fiber cuts.</li>
+<li><strong><code>PodChaos</code>:</strong> Randomly kills pods to test replica recovery.</li>
+<li><strong><code>HTTPChaos</code>:</strong> Intercepts and rewrites HTTP responses to inject simulated <code>500 Internal Server Errors</code>.</li>
+<li><strong><code>StressChaos</code>:</strong> Sells out CPU or RAM to trigger cgroup OOM kills.</li>
+</ul>
+<h2 id="section-4-abort-criteria-and-recovery">Abort criteria and recovery</h2>
+<p>The difference between professional chaos engineering and pure recklessness is the <strong>Emergency Abort Button</strong>.</p>
+<blockquote>
+<p><strong>Never execute a chaos experiment if you cannot stop it and restore steady state within 5 seconds.</strong></p>
+</blockquote>
+<p>In Chaos Mesh, every experiment has:</p>
+<ol>
+<li><strong>A Hard Timeout Ceiling:</strong> (<code>duration: "3m"</code>). Even if your laptop battery dies, the experiment self-terminates in 3 minutes.</li>
+<li><strong>Automated Rollback Hooks:</strong> Wire your chaos experiment to your Prometheus alerts. If the production error rate spikes above 1%, an automated webhook <strong>instantly aborts the experiment</strong> and clears the network rules.</li>
+</ol>
+<h2 id="section-5-anatomy-of-a-chaos-mesh-experiment">Anatomy of a Chaos Mesh experiment</h2>
+<p>Here is what a real Chaos Mesh manifest looks like:</p>
+<pre><code class="language-yaml">apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: test-payment-gateway-latency
+  namespace: production
+spec:
+  action: delay
+  mode: fixed
+  value: "2" # Injects fault into exactly 2 pods
+  selector:
+    namespaces:
+      - production
+    labelSelectors:
+      app.kubernetes.io/name: payment-service
+
+  # Inject 300ms latency with 50ms jitter (Simulates cross-region network lag)
+  delay:
+    latency: "300ms"
+    jitter: "50ms"
+
+  # Automatic Emergency Abort after 3 minutes!
+  duration: "3m"
+</code></pre>
+<h2 id="section-6-operational-safeguards">Operational safeguards</h2>
+<ol>
+<li><strong>Never Start in Production:</strong> Start on your local machine with <code>kind</code> or <code>minikube</code>. Move to Staging. Run Canaries. Only move to production once you have proven your steady-state metrics.</li>
+<li><strong>Always Run Experiments During Business Hours:</strong> Don't run chaos at midnight. Run experiments when the full engineering team is at their desks, drinking coffee, and watching dashboards.</li>
+<li><strong>No Blameless Culture, No Chaos:</strong> If an engineer gets reprimanded because a chaos experiment exposed a bug, nobody will ever run an experiment again. Celebrate every exposed bug as an outage avoided.</li>
+<li><strong>Make Chaos Part of CI/CD:</strong> Don't treat chaos as an annual fire drill. Automate lightweight network latency and pod termination tests as quality gates in your staging deployment pipelines.</li>
+</ol>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>Author Nassim Nicholas Taleb coined the term <strong>Antifragile</strong> to describe things that <em>benefit from shock, disorder, and stress</em>.</p>
+<p>A fragile system breaks when stressed.
+A resilient system resists shock.
+An <strong>antifragile system grows stronger</strong> the more you test it.</p>
+<p>When you practice Chaos Engineering:</p>
+<ul>
+<li>3:00 AM outages become boring non-events.</li>
+<li>Your failover mechanisms are verified, not assumed.</li>
+<li>Your team ships code with complete confidence.</li>
+</ul>
+<p><em>What’s the scariest failure mode in your current architecture that you’ve been too afraid to test? Have you ever run a GameDay? Let me know in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

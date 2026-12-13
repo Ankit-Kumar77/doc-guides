@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenTelemetry Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../OPENTELEMETRY_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">OpenTelemetry Enterprise Guide</h1>
+    
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-executive-overview">1. Executive Overview</a></li><li><a href="#section-3-2-core-signals-traces-metrics-logs-baggage">2. Core Signals: Traces, Metrics, Logs &amp; Baggage</a></li><li><a href="#section-4-3-architecture-api-vs-sdk-vs-semantic-conventions-vs-collector">3. Architecture: API vs. SDK vs. Semantic Conventions vs. Collector</a></li><li><a href="#section-5-4-otlp-protocol-opentelemetry-protocol">4. OTLP Protocol (OpenTelemetry Protocol)</a></li><li><a href="#section-6-5-opentelemetry-collector-deep-dive">5. OpenTelemetry Collector Deep Dive</a></li><li><a href="#section-7-6-collector-topologies-sidecar-vs-daemonset-vs-gateway">6. Collector Topologies: Sidecar vs. DaemonSet vs. Gateway</a></li><li><a href="#section-8-7-instrumentation-strategies-auto-vs-manual">7. Instrumentation Strategies: Auto vs. Manual</a></li><li><a href="#section-9-8-context-propagation-distributed-tracing-w3c-standards">8. Context Propagation &amp; Distributed Tracing (W3C Standards)</a></li><li><a href="#section-10-9-complete-production-otel-collector-pipeline-configuration">9. Complete Production OTel Collector Pipeline Configuration</a></li><li><a href="#section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</a></li><li><a href="#section-12-11-tail-sampling-cost-optimization">11. Tail Sampling &amp; Cost Optimization</a></li><li><a href="#section-13-12-metrics-semantic-conventions">12. Metrics &amp; Semantic Conventions</a></li><li><a href="#section-14-13-logging-trace-correlation">13. Logging &amp; Trace Correlation</a></li><li><a href="#section-15-14-security-pii-masking-redaction">14. Security, PII Masking &amp; Redaction</a></li><li><a href="#section-16-15-kubernetes-integration-otel-operator-crds">15. Kubernetes Integration: OTel Operator &amp; CRDs</a></li><li><a href="#section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</a></li><li><a href="#section-18-17-high-performance-tuning-high-throughput">17. High Performance, Tuning &amp; High Throughput</a></li><li><a href="#section-19-18-multi-backend-interoperability">18. Multi-Backend Interoperability</a></li><li><a href="#section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</a></li><li><a href="#section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</a></li></ol></details>
+    <article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform Engineers, SREs, Observability Engineers, Distributed Systems Architects, Backend Leads</li>
+<li><strong>Specification Target</strong> — OpenTelemetry v1.30+ (OTLP 1.0 / Collector v0.95+)</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / Observability &amp; Telemetry</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>OpenTelemetry (OTel) is the vendor-neutral, open-source CNCF standard for collecting, processing, and exporting telemetry data across modern distributed systems. By unifying the three pillars of observability (<strong>Traces, Metrics, Logs</strong>) plus shared contextual <strong>Baggage</strong> under a standardized API and protocol (OTLP), OpenTelemetry eliminates proprietary vendor agent sprawl and vendor lock-in.</p>
+<h2 id="section-2-1-executive-overview">1. Executive Overview</h2>
+<h3>The Enterprise Observability Nightmare</h3>
+<p>Before OpenTelemetry, organizations building microservices faced severe architectural traps:</p>
+<ol>
+<li><strong>Proprietary Vendor Lock-in:</strong> Codebases were littered with vendor-specific SDKs (Datadog, New Relic, Dynatrace, AppDynamics). Switching backends required rewrites of thousands of microservices.</li>
+<li><strong>Agent Proliferation:</strong> A single Kubernetes worker node frequently ran 4+ separate background daemons (Logstash/Fluentbit for logs, Prometheus node-exporter for metrics, Jaeger agent for traces, proprietary APM daemon).</li>
+<li><strong>Siloed Telemetry:</strong> Logs, metrics, and traces existed in isolated databases with zero correlation. Finding the exact log line corresponding to an HTTP 500 error in a distributed trace required manual timestamp matching.</li>
+</ol>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/opentelemetry-enterprise-guide/diagram-01.png"><img alt="The Enterprise Observability Nightmare (flow diagram). Shows The Legacy Nightmare (Vendor Lock-in &amp; Agent Sprawl); Microservice Code; Datadog Agent; Prometheus Exporter." loading="lazy" src="../../assets/opentelemetry-enterprise-guide/diagram-01.png"/></a><figcaption><p data-caption="">Figure 1. The Enterprise Observability Nightmare (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The Enterprise Observability Nightmare (flow diagram). Shows The Legacy Nightmare (Vendor Lock-in &amp; Agent Sprawl); Microservice Code; Datadog Agent; Prometheus Exporter.</p></details></div></figcaption></figure>
+
+<h3>Core Problems Solved by OpenTelemetry</h3>
+<ul>
+<li><strong>Universal Instrumentation Standard:</strong> Instrument once with the vendor-neutral OpenTelemetry API; export to any observability backend.</li>
+<li><strong>Unified Context:</strong> Automatically injects <code>trace_id</code> and <code>span_id</code> across traces, metrics, and structured logs.</li>
+<li><strong>Edge Data Control:</strong> The OpenTelemetry Collector acts as an edge processing proxy to sanitize sensitive PII, aggregate metrics, and perform tail-based sampling before egress bills explode.</li>
+</ul>
+<h2 id="section-3-2-core-signals-traces-metrics-logs-baggage">2. Core Signals: Traces, Metrics, Logs &amp; Baggage</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>SIGNAL</th>
+<th>PRIMARY PURPOSE</th>
+<th>CORE DATA STRUCTURE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Traces</strong></td>
+<td>Request journey across microservices showing latency bottlenecks &amp; errors</td>
+<td>Spans (Trace ID, Span ID, Start/End, Attributes, Events, Links)</td>
+</tr>
+<tr>
+<td><strong>Metrics</strong></td>
+<td>Aggregated mathematical telemetry over time (RPS, CPU, Memory, Latency)</td>
+<td>Counters, Gauges, Histograms with key-value dimension attributes</td>
+</tr>
+<tr>
+<td><strong>Logs</strong></td>
+<td>Timestamped event records with context and arbitrary metadata</td>
+<td>Structured log record correlated via <code>TraceId</code> and <code>SpanId</code> attributes</td>
+</tr>
+<tr>
+<td><strong>Baggage</strong></td>
+<td>User-defined key-value metadata passed along the trace path (e.g. AccountId)</td>
+<td>Distributed context across processes (Not stored in telemetry by default)</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Anatomy of a Distributed Trace</h3>
+<p>A <strong>Trace</strong> is a Directed Acyclic Graph (DAG) of <strong>Spans</strong>, representing a single end-to-end request lifecycle:</p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 2 PNG"><a href="../../assets/opentelemetry-enterprise-guide/illustration-01.png"><img alt="Anatomy of a Distributed Trace" loading="lazy" src="../../assets/opentelemetry-enterprise-guide/illustration-01.png"/></a><figcaption><p data-caption="">Figure 2. Anatomy of a Distributed Trace.</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-enterprise-guide/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>Anatomy of a Distributed Trace</p></details></div></figcaption></figure>
+
+<h2 id="section-4-3-architecture-api-vs-sdk-vs-semantic-conventions-vs-collector">3. Architecture: API vs. SDK vs. Semantic Conventions vs. Collector</h2>
+<p>Understanding the clear decoupling between OTel components is critical for building maintainable systems:</p>
+<figure data-file="diagram-02.png" data-marker="FIGURE 3 PNG"><a href="../../assets/opentelemetry-enterprise-guide/diagram-02.png"><img alt="Architecture API vs. SDK vs. Semantic Conventions vs. Collector (flow diagram). Shows Application Process Boundary; Application Business Logic; 1. OpenTelemetry API\n(Abstract interfaces, Tracer, Meter, Zero dependencies); 2. OpenTelemetry SDK\n(Implementation, Batching, Samplers, Exporters)." loading="lazy" src="../../assets/opentelemetry-enterprise-guide/diagram-02.png"/></a><figcaption><p data-caption="">Figure 3. Architecture API vs. SDK vs. Semantic Conventions vs. Collector (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Architecture API vs. SDK vs. Semantic Conventions vs. Collector (flow diagram). Shows Application Process Boundary; Application Business Logic; 1. OpenTelemetry API\n(Abstract interfaces, Tracer, Meter, Zero dependencies); 2. OpenTelemetry SDK\n(Implementation, Batching, Samplers, Exporters).</p></details></div></figcaption></figure>
+
+<h3>1. OpenTelemetry API</h3>
+<p>The abstract programming interface used inside application libraries. It contains <strong>zero operational implementation</strong> and zero heavy dependencies. If no SDK is registered at runtime, the API defaults to a zero-overhead <code>No-op</code> implementation.</p>
+<h3>2. OpenTelemetry SDK</h3>
+<p>The concrete implementation of the API. It manages memory buffers, batch processors, sampling algorithms (ParentBased, TraceIdRatioBased), resource attribution (Host IP, Pod Name, Container ID), and network exporters.</p>
+<h3>3. Semantic Conventions</h3>
+<p>Standardized naming rules for telemetry attributes. Instead of one developer naming an HTTP status code <code>http.status</code> and another naming it <code>status_code</code>, OTel Semantic Conventions mandate standard keys across all languages (e.g., <code>http.response.status_code</code>, <code>db.system</code>, <code>rpc.method</code>).</p>
+<h2 id="section-5-4-otlp-protocol-opentelemetry-protocol">4. OTLP Protocol (OpenTelemetry Protocol)</h2>
+<p>OTLP is the purpose-built, high-performance serialization format and network protocol designed specifically for telemetry signals.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>ATTRIBUTE</th>
+<th>OTLP/gRPC</th>
+<th>OTLP/HTTP (Protobuf)</th>
+<th>OTLP/HTTP (JSON)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Default Port</td>
+<td><strong>4317</strong></td>
+<td><strong>4318</strong></td>
+<td><strong>4318</strong></td>
+</tr>
+<tr>
+<td>Serialization</td>
+<td>Binary Protobuf</td>
+<td>Binary Protobuf</td>
+<td>JSON text payload</td>
+</tr>
+<tr>
+<td>Transport Engine</td>
+<td>HTTP/2 with Multiplexing</td>
+<td>HTTP/1.1 or HTTP/2</td>
+<td>HTTP/1.1 or HTTP/2</td>
+</tr>
+<tr>
+<td>Compression</td>
+<td>Gzip / Zstandard</td>
+<td>Gzip / Deflate</td>
+<td>Gzip / None</td>
+</tr>
+<tr>
+<td>Primary Use Case</td>
+<td>High-throughput Microservices</td>
+<td>Serverless / Edge / Browser</td>
+<td>Web UI / Debugging</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-6-5-opentelemetry-collector-deep-dive">5. OpenTelemetry Collector Deep Dive</h2>
+<p>The OpenTelemetry Collector is an ultra-fast, multi-tenant proxy daemon written in Go. Its internal pipeline operates strictly through four modular stages:</p>
+<figure data-file="diagram-03.png" data-marker="FIGURE 4 PNG"><a href="../../assets/opentelemetry-enterprise-guide/diagram-03.png"><img alt="OpenTelemetry Collector Deep Dive (flow diagram). Shows 1. RECEIVERS\n(otlp, prometheus, filelog); 2. PROCESSORS\n(memory_limiter, batch, attributes, tail_sampling); 3. EXPORTERS\n(otlp, prometheus, kafka, debug); EXTENSIONS\n(health_check, pprof, zpages)." loading="lazy" src="../../assets/opentelemetry-enterprise-guide/diagram-03.png"/></a><figcaption><p data-caption="">Figure 4. OpenTelemetry Collector Deep Dive (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>OpenTelemetry Collector Deep Dive (flow diagram). Shows 1. RECEIVERS\n(otlp, prometheus, filelog); 2. PROCESSORS\n(memory_limiter, batch, attributes, tail_sampling); 3. EXPORTERS\n(otlp, prometheus, kafka, debug); EXTENSIONS\n(health_check, pprof, zpages).</p></details></div></figcaption></figure>
+
+<h3>1. Receivers</h3>
+<p>Pulls or pushes data into the collector. Converts incoming formats (OTLP, Jaeger, Zipkin, Prometheus scrapers) into internal OTel data representations.</p>
+<h3>2. Processors (Order Matters!)</h3>
+<p>Manipulates data in flight. <strong>The order in which processors are listed in <code>service.pipelines</code> dictates the exact execution sequence:</strong></p>
+<ul>
+<li><code>memory_limiter</code>: Drops or backpressures data if the collector process nears its memory ceiling (Must always be <strong>first</strong>).</li>
+<li><code>batch</code>: Groups individual spans/metrics into efficient bulk network payloads.</li>
+<li><code>attributes</code> / <code>transform</code>: Masks sensitive PII (credit cards, tokens), strips unnecessary headers, or injects cluster metadata.</li>
+<li><code>tail_sampling</code>: Buffers complete traces to sample 100% of errors while discarding 95% of routine HTTP 200s.</li>
+</ul>
+<h3>3. Exporters</h3>
+<p>Converts internal OTel records into target destination protocols (OTLP, Prometheus Remote Write, Elasticsearch, Datadog) and dispatches them over the network.</p>
+<h3>4. Connectors</h3>
+<p>A specialized component acting simultaneously as an exporter at the end of one pipeline and a receiver at the start of another (e.g., computing service-to-service span metrics and routing them into a metrics pipeline).</p>
+<h2 id="section-7-6-collector-topologies-sidecar-vs-daemonset-vs-gateway">6. Collector Topologies: Sidecar vs. DaemonSet vs. Gateway</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>TOPOLOGY</th>
+<th>ARCHITECTURE</th>
+<th>ADVANTAGES</th>
+<th>DISADVANTAGES</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Agent / Sidecar</strong></td>
+<td>1 Collector container per application Pod (localhost)</td>
+<td>Lowest latency; application needs no network discovery.</td>
+<td>High memory overhead multiplied by pods.</td>
+</tr>
+<tr>
+<td><strong>DaemonSet (Node)</strong></td>
+<td>1 Collector Pod per physical Kubernetes Worker Node</td>
+<td>Shared local node resources; collects host metrics.</td>
+<td>Moderate blast radius per node.</td>
+</tr>
+<tr>
+<td><strong>Gateway Cluster</strong></td>
+<td>Centralized, autoscaled</td>
+<td>Centralized egress control;</td>
+<td>Extra network hop;</td>
+</tr>
+<tr>
+<td><em>(Recommended)</em></td>
+<td>deployment behind an NLB</td>
+<td>tail sampling engine; auth.</td>
+<td>requires LB setup.</td>
+</tr>
+</tbody>
+</table></div>
+<h3>The SRE Gold Standard: Multi-Tier Architecture</h3>
+<figure data-file="diagram-04.png" data-marker="FIGURE 5 PNG"><a href="../../assets/opentelemetry-enterprise-guide/diagram-04.png"><img alt="The SRE Gold Standard Multi-Tier Architecture (flow diagram). Shows Kubernetes Worker Node (Tier 1: Host Edge); App Pod 1; OTel Collector (DaemonSet)\n- Host Metrics\n- Batching\n- Enriches Node Metadata; App Pod 2." loading="lazy" src="../../assets/opentelemetry-enterprise-guide/diagram-04.png"/></a><figcaption><p data-caption="">Figure 5. The SRE Gold Standard Multi-Tier Architecture (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-enterprise-guide/diagram-04.png">Download diagram-04.png</a><details><summary>Alt text</summary><p>The SRE Gold Standard Multi-Tier Architecture (flow diagram). Shows Kubernetes Worker Node (Tier 1: Host Edge); App Pod 1; OTel Collector (DaemonSet)\n- Host Metrics\n- Batching\n- Enriches Node Metadata; App Pod 2.</p></details></div></figcaption></figure>
+
+<h2 id="section-8-7-instrumentation-strategies-auto-vs-manual">7. Instrumentation Strategies: Auto vs. Manual</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Feature</th>
+<th style="text-align:left">Zero-Code Automatic Instrumentation</th>
+<th style="text-align:left">Programmatic Manual Instrumentation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Mechanism</strong></td>
+<td style="text-align:left">Runtime bytecode manipulation (Java Agent, Python bytecode, .NET CLR profiler, eBPF)</td>
+<td style="text-align:left">Explicit code calls via OpenTelemetry API</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Setup Overhead</strong></td>
+<td style="text-align:left">Near zero (add environment variable or Kubernetes annotation)</td>
+<td style="text-align:left">Developer engineering time required</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Depth</strong></td>
+<td style="text-align:left">Standard HTTP, gRPC, database, and framework spans</td>
+<td style="text-align:left">Deep custom business logic spans, calculations, loops</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Custom Attributes</strong></td>
+<td style="text-align:left">Limited to framework headers and system properties</td>
+<td style="text-align:left">Any arbitrary business domain metadata</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Best Practice</strong></td>
+<td style="text-align:left"><strong>Use Auto-instrumentation as the baseline foundation; augment with Manual API for critical business metrics.</strong></td>
+<td style="text-align:left"></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-9-8-context-propagation-distributed-tracing-w3c-standards">8. Context Propagation &amp; Distributed Tracing (W3C Standards)</h2>
+<p>Distributed tracing is impossible without <strong>Context Propagation</strong>. As an HTTP or gRPC request traverses boundaries, the client library serializes trace state into standard HTTP headers.</p>
+<figure data-file="diagram-05.png" data-marker="FIGURE 6 PNG"><a href="../../assets/opentelemetry-enterprise-guide/diagram-05.png"><img alt="Context Propagation &amp; Distributed Tracing (W3C Standards) (sequence)" loading="lazy" src="../../assets/opentelemetry-enterprise-guide/diagram-05.png"/></a><figcaption><p data-caption="">Figure 6. Context Propagation &amp; Distributed Tracing (W3C Standards) (sequence).</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-enterprise-guide/diagram-05.png">Download diagram-05.png</a><details><summary>Alt text</summary><p>Context Propagation &amp; Distributed Tracing (W3C Standards) (sequence)</p></details></div></figcaption></figure>
+
+<h3>The W3C <code>traceparent</code> Header Specification</h3>
+<p>The standard format of the <code>traceparent</code> header is:</p>
+<pre><code>traceparent: {version}-{trace_id}-{parent_id/span_id}-{trace_flags}
+Example:
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+</code></pre>
+<ul>
+<li><strong><code>version</code> (2 hex characters):</strong> <code>00</code> (Current W3C standard).</li>
+<li><strong><code>trace_id</code> (32 hex characters):</strong> Unique identifier shared across all spans in this end-to-end request.</li>
+<li><strong><code>parent_id</code> / <code>span_id</code> (16 hex characters):</strong> Identifies the specific caller span that created this outbound request.</li>
+<li><strong><code>trace_flags</code> (8-bit field, 2 hex characters):</strong> <code>01</code> indicates that this trace was <strong>sampled</strong> (recorded).</li>
+</ul>
+<h2 id="section-10-9-complete-production-otel-collector-pipeline-configuration">9. Complete Production OTel Collector Pipeline Configuration</h2>
+<p>Below is a production-hardened configuration for the <strong>OpenTelemetry Collector Contrib</strong> distribution, featuring memory guards, PII redaction, batching, tail sampling, and multi-pipeline routing.</p>
+<pre><code class="language-yaml"># /etc/otelcol-contrib/config.yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  # Scrape internal collector performance metrics
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: 'otel-collector'
+          scrape_interval: 15s
+          static_configs:
+            - targets: ['0.0.0.0:8888']
+
+processors:
+  # 1. MUST BE FIRST: Hard memory ceiling to prevent OOM kills
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+
+  # 2. Group records into efficient bulk payloads
+  batch:
+    send_batch_size: 8192
+    timeout: 5s
+    send_batch_max_size: 16384
+
+  # 3. Security: Scrub sensitive Authorization and Cookie headers
+  attributes/redact:
+    actions:
+      - key: http.request.header.authorization
+        action: update
+        value: "[REDACTED]"
+      - key: http.request.header.cookie
+        action: delete
+      - key: environment
+        action: insert
+        value: "production"
+
+  # 4. Cost Optimization: Tail-based sampling on Gateway tier
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 100000
+    expected_new_traces_per_sec: 2000
+    policies:
+      # Always keep 100% of errors
+      - name: drop-errors-policy
+        type: status_code
+        status_code: { status_codes: [ ERROR ] }
+      # Always keep slow traces (P99 latency &gt; 2s)
+      - name: latency-policy
+        type: latency
+        latency: { threshold_ms: 2000 }
+      # Sample only 5% of healthy HTTP 200s
+      - name: probabilistic-sample
+        type: probabilistic
+        probabilistic: { sampling_percentage: 5.0 }
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo-distributor.monitoring.svc:4317
+    tls:
+      insecure: true
+
+  prometheusremotewrite:
+    endpoint: http://mimir-distributor.monitoring.svc:8080/api/v1/push
+    tls:
+      insecure: true
+
+  otlp/loki:
+    endpoint: loki-gateway.monitoring.svc:4317
+    tls:
+      insecure: true
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  pprof:
+    endpoint: 0.0.0.0:1777
+  zpages:
+    endpoint: 0.0.0.0:55679
+
+service:
+  extensions: [health_check, pprof, zpages]
+  telemetry:
+    logs:
+      level: "info"
+    metrics:
+      address: "0.0.0.0:8888"
+
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/redact, tail_sampling, batch]
+      exporters: [otlp/tempo]
+
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [memory_limiter, batch]
+      exporters: [prometheusremotewrite]
+
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/redact, batch]
+      exporters: [otlp/loki]
+</code></pre>
+<h2 id="section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</h2>
+<p>This local lab uses Docker Compose to launch a complete OpenTelemetry observability stack: an instrumented application, an OTel Collector, Jaeger (Traces), Prometheus (Metrics), and a live test client.</p>
+<h3>Step 1: Lab Architecture Manifest (<code>docker-compose.yml</code>)</h3>
+<pre><code class="language-yaml">version: '3.8'
+
+services:
+  # OpenTelemetry Collector Contrib Engine
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.95.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./collector-config.yaml:/etc/otelcol-contrib/config.yaml
+    ports:
+      - "4317:4317"   # OTLP gRPC receiver
+      - "4318:4318"   # OTLP HTTP receiver
+      - "8888:8888"   # Internal Prometheus metrics
+      - "13133:13133" # Health check extension
+
+  # Jaeger All-in-One Backend (Tracing UI)
+  jaeger:
+    image: jaegertracing/all-in-one:1.54
+    ports:
+      - "16686:16686" # Web UI
+      - "4317"        # Internal OTLP
+
+  # Prometheus Backend (Metrics Engine)
+  prometheus:
+    image: prom/prometheus:v2.49.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-remote-write-receiver
+    ports:
+      - "9090:9090"
+</code></pre>
+<h3>Step 2: Collector Lab Configuration (<code>collector-config.yaml</code>)</h3>
+<pre><code class="language-yaml">receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+    timeout: 1s
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+
+  prometheusremotewrite:
+    endpoint: http://prometheus:9090/api/v1/write
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/jaeger]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [prometheusremotewrite]
+</code></pre>
+<h3>Step 3: Run the Stack and Ingest Raw OTLP Data</h3>
+<p>Launch the environment:</p>
+<pre><code class="language-bash">docker compose up -d
+</code></pre>
+<p>Emit a test trace span directly into the collector using <code>curl</code> and OTLP/HTTP JSON:</p>
+<pre><code class="language-bash">curl -X POST http://localhost:4318/v1/traces \
+  -H "Content-Type: application/json" \
+  -d '{
+    "resourceSpans": [{
+      "resource": {
+        "attributes": [
+          {"key": "service.name", "value": {"stringValue": "sre-lab-service"}}
+        ]
+      },
+      "scopeSpans": [{
+        "spans": [{
+          "traceId": "5b8aa5a2d2c872e8321cf37308d69df2",
+          "spanId": "051581bf3cb46c56",
+          "name": "manual-checkout-test",
+          "kind": 1,
+          "startTimeUnixNano": 1700000000000000000,
+          "endTimeUnixNano":   1700000000500000000,
+          "attributes": [
+            {"key": "http.response.status_code", "value": {"intValue": 200}}
+          ]
+        }]
+      }]
+    }]
+  }'
+</code></pre>
+<h3>Step 4: Verify in Web UI</h3>
+<p>Open your browser to:</p>
+<ul>
+<li><strong>Jaeger Tracing UI:</strong> <code>http://localhost:16686</code> (Search for service <code>sre-lab-service</code> to view the visualized span timeline).</li>
+<li><strong>Collector Health Check:</strong> <code>curl http://localhost:13133/</code> (Returns <code>{"status": "Server available"}</code>).</li>
+</ul>
+<h3>Step 5: Clean Up</h3>
+<pre><code class="language-bash">docker compose down
+</code></pre>
+<h2 id="section-12-11-tail-sampling-cost-optimization">11. Tail Sampling &amp; Cost Optimization</h2>
+<p>In high-scale systems (100,000 requests/second), storing 100% of traces results in multi-million dollar SaaS storage bills and severe database degradation.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>DIMENSION</th>
+<th>HEAD SAMPLING (At Microservice SDK)</th>
+<th>TAIL SAMPLING (At Collector Gateway)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Decision Point</td>
+<td>The exact instant a request starts</td>
+<td>After the complete trace has finished</td>
+</tr>
+<tr>
+<td>Awareness of Errors</td>
+<td><strong>Zero</strong> (Cannot know if it will fail)</td>
+<td><strong>100% Aware</strong> (Inspects all span codes)</td>
+</tr>
+<tr>
+<td>Awareness of Latency</td>
+<td><strong>Zero</strong> (Cannot know request duration</td>
+<td><strong>100% Aware</strong> (Measures real latency)</td>
+</tr>
+<tr>
+<td>Memory Footprint</td>
+<td>Extremely Low</td>
+<td>Requires memory buffering on collector</td>
+</tr>
+<tr>
+<td>Business Value</td>
+<td>Drops critical errors randomly</td>
+<td>Guarantees 100% capture of incidents</td>
+</tr>
+</tbody>
+</table></div>
+<figure data-file="diagram-06.png" data-marker="FIGURE 7 PNG"><a href="../../assets/opentelemetry-enterprise-guide/diagram-06.png"><img alt="Tail Sampling &amp; Cost Optimization (flow diagram). Shows Incoming Live Traces (100,000 req/sec); Trace 1: HTTP 200 (Duration: 25ms); Trace 2: HTTP 500 [ERROR] (Payment Failed); Trace 3: HTTP 200 (Duration: 3,400ms [P99 Spike])." loading="lazy" src="../../assets/opentelemetry-enterprise-guide/diagram-06.png"/></a><figcaption><p data-caption="">Figure 7. Tail Sampling &amp; Cost Optimization (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-enterprise-guide/diagram-06.png">Download diagram-06.png</a><details><summary>Alt text</summary><p>Tail Sampling &amp; Cost Optimization (flow diagram). Shows Incoming Live Traces (100,000 req/sec); Trace 1: HTTP 200 (Duration: 25ms); Trace 2: HTTP 500 [ERROR] (Payment Failed); Trace 3: HTTP 200 (Duration: 3,400ms [P99 Spike]).</p></details></div></figcaption></figure>
+
+<h2 id="section-13-12-metrics-semantic-conventions">12. Metrics &amp; Semantic Conventions</h2>
+<p>OpenTelemetry defines three foundational metric instrument types:</p>
+<ol>
+<li><strong>Counter:</strong> A monotonically increasing cumulative value (e.g., <code>http.server.request.count</code>, <code>system.network.bytes.sent</code>).</li>
+<li><strong>UpDownCounter:</strong> A value that can increase or decrease over time (e.g., <code>http.server.active_requests</code>, <code>queue.depth</code>).</li>
+<li><strong>Histogram:</strong> Measures the statistical distribution of values over time (e.g., <code>http.server.request.duration_seconds</code>). Generates P50, P90, P99 quantiles.</li>
+</ol>
+<pre><code class="language-python"># Programmatic Metric Example in Python SDK
+from opentelemetry import metrics
+
+meter = metrics.get_meter("checkout.payment")
+payment_counter = meter.create_counter(
+    name="payment.processed.total",
+    description="Total processed financial transactions",
+    unit="1"
+)
+
+# Record metric with semantic convention attributes
+payment_counter.add(1, {"payment.gateway": "stripe", "currency": "USD", "status": "success"})
+</code></pre>
+<h2 id="section-14-13-logging-trace-correlation">13. Logging &amp; Trace Correlation</h2>
+<p>The ultimate SRE debugging experience occurs when clicking a span in Grafana Tempo instantly displays the exact correlated log lines in Grafana Loki without changing screens.</p>
+<p>To achieve this, the OpenTelemetry logging bridge automatically injects active context into log output:</p>
+<pre><code class="language-json">{
+  "timestamp": "2026-11-20T15:10:04.120Z",
+  "level": "ERROR",
+  "service.name": "orders-service",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "span_id": "00f067aa0ba902b7",
+  "trace_flags": "01",
+  "message": "Database query connection timed out while processing order #8129"
+}
+</code></pre>
+<h2 id="section-15-14-security-pii-masking-redaction">14. Security, PII Masking &amp; Redaction</h2>
+<p>Observability data often inadvertently ingests sensitive consumer information (credit cards, passwords, JWT tokens). Leaving this data unmasked violates GDPR, HIPAA, and PCI-DSS compliance.</p>
+<h3>Using the Transform Processor (OTTLExpr)</h3>
+<pre><code class="language-yaml">processors:
+  transform:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          # Mask Social Security Numbers or Credit Cards using regex
+          - replace_pattern(body, "\\b\\d{4}-\\d{4}-\\d{4}-\\d{4}\\b", "[MASKED-CARD]")
+    trace_statements:
+      - context: span
+        statements:
+          # Scrub sensitive user tokens from query strings
+          - replace_pattern(attributes["http.url"], "token=([^&amp;]+)", "token=[REDACTED]")
+</code></pre>
+<h2 id="section-16-15-kubernetes-integration-otel-operator-crds">15. Kubernetes Integration: OTel Operator &amp; CRDs</h2>
+<p>The <strong>OpenTelemetry Operator</strong> automates instrumentation across thousands of containers via Kubernetes Admission Webhooks.</p>
+<figure data-file="diagram-07.png" data-marker="FIGURE 8 PNG"><a href="../../assets/opentelemetry-enterprise-guide/diagram-07.png"><img alt="Kubernetes Integration OTel Operator &amp; CRDs (flow diagram). Shows Developer Deploys Standard Pod\n(No OTel code in application!); kube-apiserver; OTel Operator Mutating Webhook; Automatically Injects:\n1. OTel SDK Init Container\n2. Java/Node/Python Agent\n3. OTLP Environment Variables." loading="lazy" src="../../assets/opentelemetry-enterprise-guide/diagram-07.png"/></a><figcaption><p data-caption="">Figure 8. Kubernetes Integration OTel Operator &amp; CRDs (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-enterprise-guide/diagram-07.png">Download diagram-07.png</a><details><summary>Alt text</summary><p>Kubernetes Integration OTel Operator &amp; CRDs (flow diagram). Shows Developer Deploys Standard Pod\n(No OTel code in application!); kube-apiserver; OTel Operator Mutating Webhook; Automatically Injects:\n1. OTel SDK Init Container\n2. Java/Node/Python Agent\n3. OTLP Environment Variables.</p></details></div></figcaption></figure>
+
+<h3>Zero-Code Auto-Instrumentation CRD</h3>
+<pre><code class="language-yaml">apiVersion: opentelemetry.io/v1alpha1
+kind: Instrumentation
+metadata:
+  name: platform-instrumentation
+  namespace: default
+spec:
+  exporter:
+    endpoint: http://otel-collector.monitoring.svc:4317
+  propagators:
+    - tracecontext
+    - baggage
+  python:
+    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-python:latest
+  java:
+    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-java:latest
+</code></pre>
+<p>To instrument an application, developers simply add a single metadata annotation to their deployment:</p>
+<pre><code class="language-yaml">metadata:
+  annotations:
+    instrumentation.opentelemetry.io/inject-java: "true"
+</code></pre>
+<h2 id="section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</h2>
+<figure data-file="diagram-08.png" data-marker="FIGURE 9 PNG"><a href="../../assets/opentelemetry-enterprise-guide/diagram-08.png"><img alt="Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Incident: Telemetry Loss / Collector Alert; Check: memory_limiter logs, backend rate limits; Fix: Lower memory_limiter limit_percentage to 75%; Fix: Verify W3C traceparent headers aren't stripped by API Gateway." loading="lazy" src="../../assets/opentelemetry-enterprise-guide/diagram-08.png"/></a><figcaption><p data-caption="">Figure 9. Troubleshooting &amp; Incident Response Runbook (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-enterprise-guide/diagram-08.png">Download diagram-08.png</a><details><summary>Alt text</summary><p>Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Incident: Telemetry Loss / Collector Alert; Check: memory_limiter logs, backend rate limits; Fix: Lower memory_limiter limit_percentage to 75%; Fix: Verify W3C traceparent headers aren't stripped by API Gateway.</p></details></div></figcaption></figure>
+
+<h3>Key Diagnostic Endpoints</h3>
+<pre><code class="language-bash"># 1. Inspect live collector pipeline processing statistics
+curl http://localhost:8888/metrics | grep otelcol_processor_dropped
+
+# 2. Inspect real-time internal span latency and sample data
+curl http://localhost:55679/debug/tracez
+
+# 3. Capture real-time Go memory and CPU profile
+go tool pprof http://localhost:1777/debug/pprof/profile?seconds=30
+</code></pre>
+<h2 id="section-18-17-high-performance-tuning-high-throughput">17. High Performance, Tuning &amp; High Throughput</h2>
+<p>To operate an OpenTelemetry Collector gateway processing <strong>500,000+ spans/second</strong>:</p>
+<ol>
+<li>
+<p><strong>GOMAXPROCS &amp; Concurrency:</strong> Set <code>GOMAXPROCS</code> equal to the container’s CPU limits to avoid Go runtime scheduling lock contention.</p>
+</li>
+<li>
+<p><strong>Buffer Sizing:</strong></p>
+<pre><code class="language-yaml">processors:
+  batch:
+    send_batch_size: 16384
+    timeout: 2s
+    send_batch_max_size: 32768
+</code></pre>
+</li>
+<li>
+<p><strong>Queue Configuration on Exporters:</strong> Prevent network drops by sizing memory queue buffers:</p>
+<pre><code class="language-yaml">exporters:
+  otlp:
+    sending_queue:
+      enabled: true
+      num_consumers: 16
+      queue_size: 50000
+</code></pre>
+</li>
+</ol>
+<h2 id="section-19-18-multi-backend-interoperability">18. Multi-Backend Interoperability</h2>
+<p>One of OpenTelemetry's greatest strengths is simultaneous fan-out. A single collector pipeline can route the exact same telemetry stream to internal open-source tools and external SaaS platforms simultaneously:</p>
+<figure data-file="diagram-09.png" data-marker="FIGURE 10 PNG"><a href="../../assets/opentelemetry-enterprise-guide/diagram-09.png"><img alt="Multi-Backend Interoperability (flow diagram). Shows OTel Collector Pipeline; Internal SRE Tools\n(Grafana Tempo / Prometheus); Commercial SaaS Tier\n(Datadog / Dynatrace / Honeycomb); Long-Term Compliance Archive\n(AWS S3 Parquet / ClickHouse)." loading="lazy" src="../../assets/opentelemetry-enterprise-guide/diagram-09.png"/></a><figcaption><p data-caption="">Figure 10. Multi-Backend Interoperability (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opentelemetry-enterprise-guide/diagram-09.png">Download diagram-09.png</a><details><summary>Alt text</summary><p>Multi-Backend Interoperability (flow diagram). Shows OTel Collector Pipeline; Internal SRE Tools\n(Grafana Tempo / Prometheus); Commercial SaaS Tier\n(Datadog / Dynatrace / Honeycomb); Long-Term Compliance Archive\n(AWS S3 Parquet / ClickHouse).</p></details></div></figcaption></figure>
+
+<h2 id="section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Anti-Pattern</th>
+<th style="text-align:left">SRE Impact</th>
+<th style="text-align:left">Correct Engineering Mitigation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>High-Cardinality Attributes</strong></td>
+<td style="text-align:left">Explodes metric database memory; results in massive SaaS bills.</td>
+<td style="text-align:left">Never put UserIDs, UUIDs, or email addresses into metric labels. Put them in Trace Spans or Logs instead.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Omitting <code>memory_limiter</code></strong></td>
+<td style="text-align:left">Heavy traffic spikes cause OOM kills on collector pods, losing in-flight data.</td>
+<td style="text-align:left">Always make <code>memory_limiter</code> the <strong>first</strong> processor in every pipeline.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Hardcoding Vendor Endpoints</strong></td>
+<td style="text-align:left">Microservices point directly to vendor cloud backends, re-introducing lock-in.</td>
+<td style="text-align:left">Always route application OTLP traffic to a local Collector (<code>localhost:4317</code>).</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Head Sampling Everything</strong></td>
+<td style="text-align:left">Dropping 90% of traces at the SDK level means 90% of production errors are lost.</td>
+<td style="text-align:left">Use Tail-Based Sampling at the Collector Gateway to retain 100% of failures.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Stripping W3C Headers at Ingress</strong></td>
+<td style="text-align:left">NGINX/Envoy dropping <code>traceparent</code> headers fragments distributed traces into disjointed pieces.</td>
+<td style="text-align:left">Configure ingress proxies to pass through <code>traceparent</code> and <code>tracestate</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</h2>
+<p>Before approving OpenTelemetry pipelines for production deployment, verify all criteria:</p>
+<h3>1. Architecture &amp; Protocol</h3>
+<ul>
+<li>[ ] Applications communicate exclusively via standard OTLP (gRPC: 4317 or HTTP: 4318).</li>
+<li>[ ] Zero proprietary APM vendor SDKs are imported into application business logic.</li>
+<li>[ ] Context propagation adheres to W3C <code>traceparent</code> and <code>tracestate</code> standards.</li>
+</ul>
+<h3>2. Collector Pipeline &amp; Resilience</h3>
+<ul>
+<li>[ ] <code>memory_limiter</code> processor is listed <strong>first</strong> with <code>limit_percentage</code> set to ≤ 80%.</li>
+<li>[ ] <code>batch</code> processor is active with realistic buffer ceilings (<code>send_batch_size</code>).</li>
+<li>[ ] Collector deployments run at least 2 replicas with Horizontal Pod Autoscaling (HPA) enabled.</li>
+<li>[ ] Health check extension (<code>:13133</code>) is bound to Kubernetes liveness and readiness probes.</li>
+</ul>
+<h3>3. Data Governance &amp; Security</h3>
+<ul>
+<li>[ ] Sensitive headers (<code>authorization</code>, <code>cookie</code>) and PII are redacted via processors.</li>
+<li>[ ] Mutual TLS (mTLS) is enforced between Node Agent Collectors and Central Gateways.</li>
+</ul>
+<h3>4. Cost &amp; Storage Optimization</h3>
+<ul>
+<li>[ ] Tail-sampling is configured on the Gateway tier to capture 100% of errors while downsampling routine 200s.</li>
+<li>[ ] Metric attributes are audited to ensure zero high-cardinality keys (UUIDs, raw emails).</li>
+</ul>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

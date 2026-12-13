@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linux Systems Engineering Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../LINUX_SRE_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Linux Systems Engineering Enterprise Guide</h1>
+    
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-executive-overview">1. Executive Overview</a></li><li><a href="#section-3-2-kernel-architecture-system-calls">2. Kernel Architecture &amp; System Calls</a></li><li><a href="#section-4-3-cpu-diagnostics-load-average-internals">3. CPU Diagnostics &amp; Load Average Internals</a></li><li><a href="#section-5-4-memory-management-oom-killer">4. Memory Management &amp; OOM Killer</a></li><li><a href="#section-6-5-disk-i-o-filesystems-inodes">5. Disk I/O, Filesystems &amp; Inodes</a></li><li><a href="#section-7-6-linux-network-stack-socket-triage">6. Linux Network Stack &amp; Socket Triage</a></li><li><a href="#section-8-7-process-lifecycle-zombie-triage">7. Process Lifecycle &amp; Zombie Triage</a></li><li><a href="#section-9-8-systemd-services-journald-engine">8. Systemd, Services &amp; Journald Engine</a></li><li><a href="#section-10-9-brendan-gregg-s-60-second-linux-triage-checklist">9. Brendan Gregg&#x27;s 60-Second Linux Triage Checklist</a></li><li><a href="#section-11-10-profiling-strace-perf-ebpf">10. Profiling: strace, perf &amp; eBPF</a></li><li><a href="#section-12-11-kernel-tuning-with-sysctl">11. Kernel Tuning with sysctl</a></li><li><a href="#section-13-12-security-sudoers-hardening">12. Security, Sudoers &amp; Hardening</a></li><li><a href="#section-14-13-selinux-apparmor">13. SELinux &amp; AppArmor</a></li><li><a href="#section-15-14-text-processing-awk-sre-log-wrangling">14. Text Processing, AWK &amp; SRE Log Wrangling</a></li><li><a href="#section-16-15-firewalls-iptables-conntrack">15. Firewalls, iptables &amp; Conntrack</a></li><li><a href="#section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</a></li><li><a href="#section-18-17-file-descriptors-ulimit-caps">17. File Descriptors &amp; ulimit Caps</a></li><li><a href="#section-19-18-dynamic-libraries-kernel-modules">18. Dynamic Libraries &amp; Kernel Modules</a></li><li><a href="#section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</a></li><li><a href="#section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</a></li></ol></details>
+    <article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform Engineers, SREs, Systems Engineers, DevOps Architects, Linux Engineers</li>
+<li><strong>Target Kernel</strong> — Linux Kernel v5.15+ / v6.x+ (Enterprise Linux RHEL 9 / Ubuntu 22.04+ LTS)</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / Operating Systems</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>Linux is the foundational substrate underpinning cloud-native infrastructure, container runtimes, Kubernetes worker nodes, and distributed databases. When production systems suffer latency degradation or complete outages, senior SREs do not guess or randomly restart daemons. They employ deterministic methodology (Brendan Gregg’s <strong>USE Method</strong>: Utilization, Saturation, Errors) interrogating the Linux kernel's virtual filesystems (<code>/proc</code>, <code>/sys</code>), eBPF tracepoints, socket queues, and block storage subsystems.</p>
+<h2 id="section-2-1-executive-overview">1. Executive Overview</h2>
+<h3>The Production Triage Reality</h3>
+<p>During a sev-1 production degradation, typical engineers make fatal mistakes:</p>
+<ol>
+<li><strong>Blind Restarts:</strong> Restarting an unresponsive web service or database wipes in-memory stack traces, socket backlogs, and cgroup kernel metrics, making root-cause analysis impossible.</li>
+<li><strong>Misinterpreting Metrics:</strong> Believing that "High Memory Usage" means an application is leaking RAM, when in reality the Linux kernel is merely utilizing free memory for read-ahead <strong>Page Cache</strong>.</li>
+<li><strong>Running Invasive Profilers:</strong> Attaching heavy tools like unconstrained <code>strace</code> to high-throughput processes in production, imposing a 50x–100x slowdown that causes immediate cascading timeouts.</li>
+</ol>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/linux-sre-enterprise-guide/diagram-01.png"><img alt="The Production Triage Reality (flow diagram). Shows The Anti-Pattern: Panic Triage; Sev-1 Outage Alert; Blindly Restart Services (systemctl restart app); Destroys Memory State, Socket Buffers &amp; Core Dumps." loading="lazy" src="../../assets/linux-sre-enterprise-guide/diagram-01.png"/></a><figcaption><p data-caption="">Figure 1. The Production Triage Reality (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/linux-sre-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The Production Triage Reality (flow diagram). Shows The Anti-Pattern: Panic Triage; Sev-1 Outage Alert; Blindly Restart Services (systemctl restart app); Destroys Memory State, Socket Buffers &amp; Core Dumps.</p></details></div></figcaption></figure>
+
+<h2 id="section-3-2-kernel-architecture-system-calls">2. Kernel Architecture &amp; System Calls</h2>
+<p>The Linux operating system is split into two primary operational spaces:</p>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/linux-sre-enterprise-guide/diagram-02.png"><img alt="Kernel Architecture &amp; System Calls (flow diagram). Shows User Space (Unprivileged CPU Ring 3); Applications (NGINX, Go, Java, Python, Node); CLI Utilities (curl, ss, ps, top); Standard C Library (glibc)." loading="lazy" src="../../assets/linux-sre-enterprise-guide/diagram-02.png"/></a><figcaption><p data-caption="">Figure 2. Kernel Architecture &amp; System Calls (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/linux-sre-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Kernel Architecture &amp; System Calls (flow diagram). Shows User Space (Unprivileged CPU Ring 3); Applications (NGINX, Go, Java, Python, Node); CLI Utilities (curl, ss, ps, top); Standard C Library (glibc).</p></details></div></figcaption></figure>
+
+<h2 id="section-4-3-cpu-diagnostics-load-average-internals">3. CPU Diagnostics &amp; Load Average Internals</h2>
+<p>What does <code>load average: 12.40, 8.15, 4.02</code> actually mean?</p>
+<blockquote>
+<p>[!IMPORTANT]
+<strong>Load Average Defined:</strong> In Linux, Load Average is the average number of processes that are either in the <strong>Runnable</strong> state (<code>R</code> - currently executing or waiting for CPU) <strong>PLUS</strong> processes in the <strong>Uninterruptible Sleep</strong> state (<code>D</code> - waiting for disk I/O, lock contention, or network filesystem read/writes) over 1, 5, and 15-minute intervals.</p>
+</blockquote>
+<p>Linux load average includes runnable tasks (state <code>R</code>) and tasks in uninterruptible sleep (state <code>D</code>).</p>
+<h3>High Load with Low CPU Utilization?</h3>
+<p>If <code>uptime</code> reports a load of <strong>30</strong> on an 8-core CPU, but <code>top</code> reports CPU usage is only <strong>12%</strong>, you are <strong>NOT</strong> CPU bound! You are experiencing <strong>Disk I/O saturation or NFS deadlocks</strong>—threads are blocked waiting on disk controllers in the uninterruptible <code>D</code> state.</p>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/linux-sre-enterprise-guide/diagram-03.png"><img alt="High Load with Low CPU Utilization (flow diagram). Shows Investigating High Load Average; CPU Bound: High user% or sys% (Runaway loops / compiler / hashing); Disk / IO Bound: High wa% (Wait state) or Processes in 'D' state." loading="lazy" src="../../assets/linux-sre-enterprise-guide/diagram-03.png"/></a><figcaption><p data-caption="">Figure 3. High Load with Low CPU Utilization (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/linux-sre-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>High Load with Low CPU Utilization (flow diagram). Shows Investigating High Load Average; CPU Bound: High user% or sys% (Runaway loops / compiler / hashing); Disk / IO Bound: High wa% (Wait state) or Processes in 'D' state.</p></details></div></figcaption></figure>
+
+<h3>Essential CPU Diagnostic Commands</h3>
+<pre><code class="language-bash"># 1. 1-second interval breakdown across all CPU cores
+mpstat -P ALL 1
+
+# 2. Identify top processes sorted by CPU consumption
+pidstat 1
+
+# 3. Inspect system load averages and uptime
+uptime
+</code></pre>
+<h2 id="section-5-4-memory-management-oom-killer">4. Memory Management &amp; OOM Killer</h2>
+<p>Linux handles memory dynamically to maximize performance:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>COMPONENT</th>
+<th>KERNEL FUNCTION</th>
+<th>SRE INTERPRETATION</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Used</strong></td>
+<td>Memory actively allocated to process heap/stack</td>
+<td>Physical memory reserved by running processes</td>
+</tr>
+<tr>
+<td><strong>Buff / Cache</strong></td>
+<td>Disk pages cached in RAM for high-speed read/write access</td>
+<td><strong>Reclaimable!</strong> Linux automatically frees this if an application requires memory.</td>
+</tr>
+<tr>
+<td><strong>Available</strong></td>
+<td>Free RAM + Reclaimable Cache</td>
+<td><strong>The Real Metric!</strong> Actual RAM available for new applications without swapping.</td>
+</tr>
+<tr>
+<td><strong>Swap</strong></td>
+<td>Secondary storage on disk</td>
+<td>High swap write activity causes latency spikes.</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-bash"># Output memory state in human-readable gigabytes
+free -h
+</code></pre>
+<h3>The Out-Of-Memory (OOM) Killer</h3>
+<p>When physical RAM and swap are exhausted, the Linux kernel invokes the <code>oom-killer</code>. It calculates a <code>badness()</code> score based on memory usage and terminates the highest-consuming unprivileged process with <code>kill -9</code> (Exit code 137).</p>
+<pre><code class="language-bash"># Check if the kernel OOM killer was recently active
+dmesg -T | grep -i -E 'killed process|oom-killer'
+</code></pre>
+<h2 id="section-6-5-disk-i-o-filesystems-inodes">5. Disk I/O, Filesystems &amp; Inodes</h2>
+<p>A filesystem can fail in two distinct ways: running out of <strong>raw space</strong> or running out of <strong>Inodes</strong>.</p>
+<h3>1. The Inode Exhaustion Trap</h3>
+<p>Every file on Linux requires an Inode metadata record. If an application generates millions of empty zero-byte files (e.g., PHP session files or temporary logs), disk usage (<code>df -h</code>) may report <strong>95% Free</strong>, but writes fail with <code>No space left on device</code>!</p>
+<pre><code class="language-bash"># 1. Check raw storage capacity
+df -h
+
+# 2. Check inode utilization (Crucial!)
+df -i
+</code></pre>
+<h3>2. Identifying Deleted Open Files</h3>
+<p>When you delete an active log file (<code>rm /var/log/app.log</code>), but the process holding it open is still running, the disk space is <strong>NOT freed</strong> until the process terminates!</p>
+<pre><code class="language-bash"># Locate phantom open files holding onto disk space
+lsof +L1
+</code></pre>
+<h3>3. Disk I/O Bottlenecks (<code>iostat</code>)</h3>
+<pre><code class="language-bash"># Monitor disk latency, IOPS, and saturation
+iostat -xz 1
+</code></pre>
+<ul>
+<li><code>%util</code>: Percentage of time the disk was busy. <strong>&gt;90% indicates saturation.</strong></li>
+<li><code>await</code>: Average time (in ms) for I/O requests. <strong>&gt;15ms on SSDs indicates a bottleneck.</strong></li>
+</ul>
+<h2 id="section-7-6-linux-network-stack-socket-triage">6. Linux Network Stack &amp; Socket Triage</h2>
+<figure data-file="diagram-04.png" data-marker="FIGURE 4 PNG"><a href="../../assets/linux-sre-enterprise-guide/diagram-04.png"><img alt="Linux Network Stack &amp; Socket Triage (flow diagram). Shows TCP Inbound Packet; NIC Driver Ring Buffer (rx); Kernel TCP IP Stack (qdisc); Socket Receive Buffer (SO_RCVBUF)." loading="lazy" src="../../assets/linux-sre-enterprise-guide/diagram-04.png"/></a><figcaption><p data-caption="">Figure 4. Linux Network Stack &amp; Socket Triage (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/linux-sre-enterprise-guide/diagram-04.png">Download diagram-04.png</a><details><summary>Alt text</summary><p>Linux Network Stack &amp; Socket Triage (flow diagram). Shows TCP Inbound Packet; NIC Driver Ring Buffer (rx); Kernel TCP IP Stack (qdisc); Socket Receive Buffer (SO_RCVBUF).</p></details></div></figcaption></figure>
+
+<h3>Socket Inspection with <code>ss</code> (Never use legacy <code>netstat</code>)</h3>
+<p><code>ss</code> interrogates the kernel directly via netlink sockets, providing instant output even when millions of connections exist:</p>
+<pre><code class="language-bash"># 1. List all listening TCP sockets with process names and port numbers
+ss -tulpn
+
+# 2. Count connections by state (ESTABLISHED, TIME-WAIT, CLOSE-WAIT, SYN-SENT)
+ss -ant | awk '{print $1}' | sort | uniq -c | sort -rn
+
+# 3. Check for dropped packets and buffer overflows
+netstat -s | grep -i "buffer errors"
+</code></pre>
+<h3>High-Speed Network Probe One-Liner</h3>
+<p>Test HTTP response timings and latency stages directly using <code>curl</code>:</p>
+<pre><code class="language-bash">curl -w "DNS: %{time_namelookup}s | Connect: %{time_connect}s | TLS: %{time_appconnect}s | TTFB: %{time_starttransfer}s | Total: %{time_total}s\n" \
+  -o /dev/null -s https://api.company.com/healthz
+</code></pre>
+<h2 id="section-8-7-process-lifecycle-zombie-triage">7. Process Lifecycle &amp; Zombie Triage</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>STATE CODE</th>
+<th>STATE NAME</th>
+<th>OPERATIONAL MEANING</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>R</code></td>
+<td>Running / Runnable</td>
+<td>Process is actively using CPU or in the run queue.</td>
+</tr>
+<tr>
+<td><code>S</code></td>
+<td>Interruptible Sleep</td>
+<td>Sleeping, waiting for an event (normal for idle apps).</td>
+</tr>
+<tr>
+<td><code>D</code></td>
+<td>Uninterruptible</td>
+<td>Blocked on hardware I/O; <strong>cannot be killed with kill -9!</strong></td>
+</tr>
+<tr>
+<td><code>Z</code></td>
+<td>Zombie (&lt;defunct&gt;)</td>
+<td>Terminated process whose parent has not called <code>wait()</code>.</td>
+</tr>
+<tr>
+<td><code>T</code></td>
+<td>Stopped</td>
+<td>Paused via <code>SIGSTOP</code> (Ctrl+Z).</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Killing a Zombie Process (<code>Z</code> / <code>&lt;defunct&gt;</code>)</h3>
+<p>You <strong>cannot kill a zombie process</strong> with <code>kill -9</code> because the process is already dead! It only exists as an entry in the process table.</p>
+<p>To clear a zombie, you must signal its <strong>parent process</strong> to reap it:</p>
+<pre><code class="language-bash"># 1. Find the Zombie and its Parent PID (PPID)
+ps -ef | grep defunct
+
+# 2. Send SIGCHLD to the Parent Process to force reaping
+kill -s SIGCHLD &lt;PARENT_PID&gt;
+
+# 3. If parent is unresponsive, terminate the parent process
+kill -15 &lt;PARENT_PID&gt;
+</code></pre>
+<h2 id="section-9-8-systemd-services-journald-engine">8. Systemd, Services &amp; Journald Engine</h2>
+<p>Modern Linux uses <code>systemd</code> as PID 1 to supervise system processes.</p>
+<pre><code class="language-bash"># 1. Inspect unit status and exit failure code
+systemctl status nginx.service
+
+# 2. Reload unit configuration files after editing
+systemctl daemon-reload
+
+# 3. Follow real-time service logs
+journalctl -u nginx.service -f
+
+# 4. View logs for a specific time window
+journalctl -u nginx.service --since "15 minutes ago"
+
+# 5. Inspect kernel dmesg logs via journald
+journalctl -k -b
+</code></pre>
+<h2 id="section-10-9-brendan-gregg-s-60-second-linux-triage-checklist">9. Brendan Gregg's 60-Second Linux Triage Checklist</h2>
+<p>When responding to an active sev-1 incident, execute these <strong>10 non-invasive commands</strong> in the first 60 seconds to isolate the subsystem failure:</p>
+<pre><code class="language-bash"># 1. Check uptime and load average (CPU/IO saturation)
+uptime
+
+# 2. Review kernel dmesg ring buffer for hardware/OOM errors
+dmesg -T | tail -n 50
+
+# 3. Check CPU, wait time, and swap activity every 1 second
+vmstat 1 5
+
+# 4. Check per-core CPU utilization (Identify single-thread bottlenecks)
+mpstat -P ALL 1 1
+
+# 5. Check per-process CPU consumption
+pidstat 1 3
+
+# 6. Check disk I/O throughput, await times, and device utilization
+iostat -xz 1 3
+
+# 7. Check free RAM and reclaimable buffer cache
+free -h
+
+# 8. Check filesystem disk space
+df -h
+
+# 9. Check network interface throughput and packet drops
+ip -s link
+
+# 10. Check socket connection backlogs and listening ports
+ss -s
+</code></pre>
+<h2 id="section-11-10-profiling-strace-perf-ebpf">10. Profiling: <code>strace</code>, <code>perf</code> &amp; eBPF</h2>
+<p>When logs show nothing, inspect the binary's interaction with the kernel:</p>
+<h3>1. <code>strace</code> (System Call Tracing)</h3>
+<p>Trace which system calls a process is executing:</p>
+<pre><code class="language-bash"># Attach to running process and summarize system calls (Safe for production)
+strace -p &lt;PID&gt; -c
+
+# Trace file open errors
+strace -p &lt;PID&gt; -e trace=open,openat 2&gt;&amp;1 | grep ENOENT
+</code></pre>
+<h3>2. High-Performance eBPF Tracing (BCC Tools)</h3>
+<p>eBPF runs programs directly inside the Linux kernel with near-zero overhead:</p>
+<pre><code class="language-bash"># 1. Trace all new processes being executed in real-time
+execsnoop-bpfcc
+
+# 2. Trace slow disk I/O latency (&gt;10ms)
+biolatency-bpfcc -m
+</code></pre>
+<h2 id="section-12-11-kernel-tuning-with-sysctl">11. Kernel Tuning with <code>sysctl</code></h2>
+<p>Tune <code>/etc/sysctl.conf</code> for high-throughput network and container nodes:</p>
+<pre><code class="language-ini"># /etc/sysctl.d/99-sre-production.conf
+
+# 1. Increase socket listen backlog (prevents connection drops during bursts)
+net.core.somaxconn = 65535
+
+# 2. Increase maximum open file descriptors
+fs.file-max = 2097152
+
+# 3. Maximize TCP read/write memory buffers (4MB max)
+net.ipv4.tcp_rmem = 4096 87380 4194304
+net.ipv4.tcp_wmem = 4096 65536 4194304
+
+# 4. Protect against SYN flood denial of service
+net.ipv4.tcp_syncookies = 1
+net.ipv4.tcp_max_syn_backlog = 8192
+
+# 5. Lower swap aggressiveness (0-100; default 60. Set to 10 for servers)
+vm.swappiness = 10
+</code></pre>
+<p>Apply without rebooting:</p>
+<pre><code class="language-bash">sysctl -p /etc/sysctl.d/99-sre-production.conf
+</code></pre>
+<h2 id="section-13-12-security-sudoers-hardening">12. Security, Sudoers &amp; Hardening</h2>
+<pre><code class="language-bash"># 1. Restrict sensitive SSH configuration
+# Edit /etc/ssh/sshd_config:
+PermitRootLogin no
+PasswordAuthentication no
+PubkeyAuthentication yes
+X11Forwarding no
+
+# 2. Scoped Sudoers (Never grant unconstrained root)
+# Edit via visudo /etc/sudoers.d/automation:
+automation_svc ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart nginx
+</code></pre>
+<h2 id="section-14-13-selinux-apparmor">13. SELinux &amp; AppArmor</h2>
+<p>Security-Enhanced Linux (SELinux) enforces Mandatory Access Control (MAC):</p>
+<pre><code class="language-bash"># Check current SELinux status
+sestatus
+
+# View file security contexts
+ls -Z /var/www/html
+
+# Search audit logs for denied operations
+ausearch -m avc -ts recent
+</code></pre>
+<h2 id="section-15-14-text-processing-awk-sre-log-wrangling">14. Text Processing, AWK &amp; SRE Log Wrangling</h2>
+<p>Parse a 10-Gigabyte NGINX log in 3 seconds using stream pipelines:</p>
+<pre><code class="language-bash"># 1. Extract Top 10 Client IP Addresses from access log
+awk '{print $1}' access.log | sort | uniq -c | sort -rn | head -n 10
+
+# 2. Find all HTTP 500 errors and sort by request URI
+awk '$9 == 500 {print $7}' access.log | sort | uniq -c | sort -rn
+
+# 3. Calculate average response latency (Column 10 is response time in ms)
+awk '{sum += $10; count++} END {print "Avg Latency: " sum/count " ms"}' access.log
+</code></pre>
+<h2 id="section-16-15-firewalls-iptables-conntrack">15. Firewalls, <code>iptables</code> &amp; Conntrack</h2>
+<p>When high-throughput systems drop packets with zero CPU load, the <strong>Conntrack Table</strong> is usually full.</p>
+<pre><code class="language-bash"># 1. Check current conntrack usage vs maximum limit
+cat /proc/sys/net/netfilter/nf_conntrack_count
+cat /proc/sys/net/netfilter/nf_conntrack_max
+
+# 2. Inspect active NAT rules
+iptables -t nat -L -n -v
+</code></pre>
+<h2 id="section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</h2>
+<figure data-file="diagram-05.png" data-marker="FIGURE 5 PNG"><a href="../../assets/linux-sre-enterprise-guide/diagram-05.png"><img alt="Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Linux Node Incident; Run: uptime &amp; mpstat 1\nCheck user% vs wa% (CPU vs Disk wait); Run: dmesg -T | grep oom\nInspect memory cgroups; Run: lsof +L1 (Deleted open files)\nRun: df -i (Inode exhaustion)." loading="lazy" src="../../assets/linux-sre-enterprise-guide/diagram-05.png"/></a><figcaption><p data-caption="">Figure 5. Troubleshooting &amp; Incident Response Runbook (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/linux-sre-enterprise-guide/diagram-05.png">Download diagram-05.png</a><details><summary>Alt text</summary><p>Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Linux Node Incident; Run: uptime &amp; mpstat 1\nCheck user% vs wa% (CPU vs Disk wait); Run: dmesg -T | grep oom\nInspect memory cgroups; Run: lsof +L1 (Deleted open files)\nRun: df -i (Inode exhaustion).</p></details></div></figcaption></figure>
+
+<h2 id="section-18-17-file-descriptors-ulimit-caps">17. File Descriptors &amp; <code>ulimit</code> Caps</h2>
+<p>Every socket, open file, and pipe consumes a <strong>File Descriptor (FD)</strong>.</p>
+<pre><code class="language-bash"># 1. Check current shell limits
+ulimit -n
+
+# 2. Count current open file descriptors for a specific process
+ls -1 /proc/&lt;PID&gt;/fd | wc -l
+
+# 3. Increase limit in /etc/security/limits.conf
+*    soft    nofile    65535
+*    hard    nofile    65535
+</code></pre>
+<h2 id="section-19-18-dynamic-libraries-kernel-modules">18. Dynamic Libraries &amp; Kernel Modules</h2>
+<pre><code class="language-bash"># 1. View shared library dependencies for a binary
+ldd /usr/sbin/nginx
+
+# 2. View loaded kernel modules
+lsmod | grep -i br_netfilter
+
+# 3. Dynamically insert a kernel module
+modprobe br_netfilter
+</code></pre>
+<h2 id="section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Anti-Pattern</th>
+<th style="text-align:left">Operational Risk</th>
+<th style="text-align:left">Architectural Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Running <code>kill -9</code> Immediately</strong></td>
+<td style="text-align:left">Corrupts database files and prevents graceful shutdown.</td>
+<td style="text-align:left">Always attempt <code>kill -15 (SIGTERM)</code> first; wait for timeout.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Deleting Open Log Files</strong></td>
+<td style="text-align:left">Space remains allocated; disk stays 100% full.</td>
+<td style="text-align:left">Truncate files cleanly: <code>truncate -s 0 /path/to/log</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Ignoring Inode Counts (<code>df -i</code>)</strong></td>
+<td style="text-align:left">Ghost "Disk Full" errors when raw gigabytes are 90% free.</td>
+<td style="text-align:left">Audit directories with millions of small files.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Unconstrained <code>strace</code> in Prod</strong></td>
+<td style="text-align:left">Can cause 50x slowdowns on live high-traffic processes.</td>
+<td style="text-align:left">Use <code>strace -c</code> or modern eBPF tools (<code>bpftrace</code>).</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</h2>
+<p>Before signing off on any production Linux server or Kubernetes host node:</p>
+<h3>1. Storage &amp; Filesystem Hygiene</h3>
+<ul>
+<li>[ ] Disk partitions separate <code>/var/log</code> from root <code>/</code> to prevent logging from crashing the OS.</li>
+<li>[ ] Filesystem running on XFS or EXT4 with <code>noatime</code> mount option enabled.</li>
+<li>[ ] Log rotation (<code>logrotate</code>) is active and verified functioning.</li>
+</ul>
+<h3>2. Kernel Tuning &amp; Limits</h3>
+<ul>
+<li>[ ] <code>fs.file-max</code> and <code>nofile</code> limits tuned to ≥ 65,535.</li>
+<li>[ ] <code>net.core.somaxconn</code> tuned to ≥ 4096.</li>
+<li>[ ] <code>vm.swappiness</code> tuned to ≤ 10 for server workloads.</li>
+</ul>
+<h3>3. Security &amp; Access</h3>
+<ul>
+<li>[ ] SSH root login is disabled (<code>PermitRootLogin no</code>).</li>
+<li>[ ] SSH password authentication is disabled; key-based access enforced.</li>
+<li>[ ] Unprivileged service accounts are configured with scoped sudo permissions.</li>
+</ul>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

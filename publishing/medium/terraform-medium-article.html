@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terraform and OpenTofu in Practice: Plans, State, and Resource Identity</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../TERRAFORM_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Terraform and OpenTofu in Practice: Plans, State, and Resource Identity</h1>
+    <p class="lede" id="subtitle">Understand how declarative configuration, dependency graphs, and remote state shape reliable infrastructure changes.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-declarative-infrastructure-as-code">Declarative infrastructure as code</a></li><li><a href="#section-2-resource-dependencies-and-the-graph">Resource dependencies and the graph</a></li><li><a href="#section-3-remote-state-and-locking">Remote state and locking</a></li><li><a href="#section-4-stable-resource-addresses-with-for-each">Stable resource addresses with for_each</a></li><li><a href="#section-5-anatomy-of-a-multi-environment-configuration">Anatomy of a multi-environment configuration</a></li><li><a href="#section-6-infrastructure-operations-checklist">Infrastructure operations checklist</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/terraform-medium-article/cover.png"><img alt="Terraform and OpenTofu — The infrastructure change cycle. Configuration → Plan and review → Apply and record state." loading="lazy" src="../../assets/terraform-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/terraform-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>Terraform and OpenTofu — The infrastructure change cycle. Configuration → Plan and review → Apply and record state.</p></details></div></figcaption></figure>
+<p>Picture this: It's 2:15 AM on a Saturday.</p>
+<p>A production incident is in full swing. Someone accidentally deleted a security group rule in the AWS Console, or maybe a subnet was modified during an emergency hotfix.</p>
+<p>You log into the cloud web console. There are 45 VPCs, 120 security groups, and hundreds of un-tagged EC2 instances.</p>
+<p>Who changed it? When was it changed? What did it look like before?</p>
+<p><strong>Nobody knows.</strong></p>
+<p>This is the nightmare of <strong>ClickOps</strong>—managing cloud infrastructure by manually clicking buttons in web consoles. It’s slow, un-auditable, and prone to human error.</p>
+<p>Enter <strong>Terraform (and OpenTofu)</strong>: the declarative superpower that allows you to define your entire multi-cloud architecture as clean, version-controlled code.</p>
+<p>Here is the straightforward mental model you need to master Terraform in modern engineering environments.</p>
+<h2 id="section-1-declarative-infrastructure-as-code">Declarative infrastructure as code</h2>
+<p>If you remember only one concept, make it this:</p>
+<blockquote>
+<p><strong>You are not writing a script that builds servers. You are writing an architectural blueprint that describes the final building.</strong></p>
+</blockquote>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/terraform-medium-article/illustration-01.png"><img alt="Imperative scripting vs. declarative IaC" loading="lazy" src="../../assets/terraform-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. Imperative scripting vs. declarative IaC.</p><div class="image-meta"><a download="" href="../../assets/terraform-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>Imperative scripting vs. declarative IaC</p></details></div></figcaption></figure>
+
+<p>When you run Terraform, it doesn’t blindly fire off API commands. It compares three realities:</p>
+<ol>
+<li><strong>Your Code:</strong> What you declared in <code>.tf</code> files.</li>
+<li><strong>The State File:</strong> What Terraform <em>thinks</em> exists based on the last run.</li>
+<li><strong>The Real World:</strong> What actually exists right now in AWS, Azure, or GCP.</li>
+</ol>
+<p>Then, it computes the exact mathematical difference (the <strong>Diff</strong>) and only touches what needs to change.</p>
+<h2 id="section-2-resource-dependencies-and-the-graph">Resource dependencies and the graph</h2>
+<p>How does Terraform know what order to build things in without you writing manual sleep commands?</p>
+<p>Behind the scenes, Terraform compiles your code into a <strong>Directed Acyclic Graph (DAG)</strong>:</p>
+<figure data-file="illustration-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/terraform-medium-article/illustration-02.png"><img alt="Resource dependencies and the graph" loading="lazy" src="../../assets/terraform-medium-article/illustration-02.png"/></a><figcaption><p data-caption="">Figure 2. Resource dependencies and the graph.</p><div class="image-meta"><a download="" href="../../assets/terraform-medium-article/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>Resource dependencies and the graph</p></details></div></figcaption></figure>
+
+<p>Because Subnet A and Subnet B only depend on the VPC—not on each other—Terraform provisions them <strong>in parallel across concurrent threads</strong>.</p>
+<p>It automatically builds independent resources simultaneously and waits only when strict dependencies exist.</p>
+<h2 id="section-3-remote-state-and-locking">Remote state and locking</h2>
+<p>The most critical artifact in Terraform is <code>terraform.tfstate</code>. It maps your code names (<code>aws_vpc.main</code>) to real-world cloud IDs (<code>vpc-0a812fbc982</code>).</p>
+<figure data-file="diagram-01.png" data-marker="FIGURE 3 PNG"><a href="../../assets/terraform-medium-article/diagram-01.png"><img alt="Remote state and locking (sequence)" loading="lazy" src="../../assets/terraform-medium-article/diagram-01.png"/></a><figcaption><p data-caption="">Figure 3. Remote state and locking (sequence).</p><div class="image-meta"><a download="" href="../../assets/terraform-medium-article/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>Remote state and locking (sequence)</p></details></div></figcaption></figure>
+
+<h3>Keeping state out of version control</h3>
+<ol>
+<li><strong>Secrets Exposure:</strong> State files contain plaintext sensitive attributes (database passwords, private keys, initial API tokens).</li>
+<li><strong>Race Conditions:</strong> Git cannot provide distributed write-locking. If two engineers or CI pipelines run <code>terraform apply</code> simultaneously, your state file will be corrupted.</li>
+</ol>
+<p><strong>The Production Fix:</strong> Always use a remote backend like <strong>AWS S3 + DynamoDB</strong>, Google Cloud Storage, or HCP Terraform with encryption and distributed locking enabled.</p>
+<h2 id="section-4-stable-resource-addresses-with-for-each">Stable resource addresses with for_each</h2>
+<p>Here is a classic disaster waiting to happen for junior engineers:</p>
+<pre><code class="language-hcl"># ❌ DANGEROUS: Using count with a list
+variable "subnets" {
+  default = ["subnet-a", "subnet-b", "subnet-c"]
+}
+
+resource "aws_subnet" "bad" {
+  count      = length(var.subnets)
+  cidr_block = "10.0.${count.index}.0/24"
+}
+</code></pre>
+<p>What happens if you delete <code>"subnet-b"</code> from the middle of the list?</p>
+<ul>
+<li>Index <code>0</code> stays <code>subnet-a</code>.</li>
+<li>Index <code>1</code> now becomes <code>subnet-c</code>!</li>
+<li>Terraform will <strong>destroy</strong> <code>subnet-c</code> and recreate it to match the new index, causing a completely unnecessary outage!</li>
+</ul>
+<h3>The Production Standard: Use <code>for_each</code></h3>
+<pre><code class="language-hcl"># ✅ SAFE: Using for_each with a map
+resource "aws_subnet" "good" {
+  for_each = {
+    "us-east-1a" = "10.0.1.0/24"
+    "us-east-1b" = "10.0.2.0/24"
+  }
+
+  availability_zone = each.key
+  cidr_block        = each.value
+}
+</code></pre>
+<p>Now, removing one subnet touches <strong>only that specific subnet</strong>. The rest of your infrastructure remains untouched.</p>
+<h2 id="section-5-anatomy-of-a-multi-environment-configuration">Anatomy of a multi-environment configuration</h2>
+<p>Here is what clean, modern HCL2 looks like:</p>
+<pre><code class="language-hcl">terraform {
+  required_version = "&gt;= 1.5.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 5.30"
+    }
+  }
+}
+
+provider "aws" {
+  region = "us-east-1"
+  default_tags {
+    tags = {
+      Environment = "production"
+      ManagedBy   = "Terraform"
+    }
+  }
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = true
+
+  tags = {
+    Name = "prod-vpc"
+  }
+}
+
+resource "aws_subnet" "public" {
+  for_each = {
+    "us-east-1a" = "10.0.1.0/24"
+    "us-east-1b" = "10.0.2.0/24"
+  }
+
+  vpc_id            = aws_vpc.main.id
+  cidr_block        = each.value
+  availability_zone = each.key
+
+  tags = {
+    Tier = "Public"
+  }
+}
+</code></pre>
+<h2 id="section-6-infrastructure-operations-checklist">Infrastructure operations checklist</h2>
+<ol>
+<li><strong>Always save and apply binary plans:</strong> In CI/CD, run <code>terraform plan -out=tfplan</code> and then <code>terraform apply tfplan</code>. Never let <code>apply</code> calculate a new plan on the fly.</li>
+<li><strong>Commit <code>.terraform.lock.hcl</code>:</strong> This file locks exact provider checksums across your entire team.</li>
+<li><strong>Use <code>prevent_destroy</code> on stateful resources:</strong> Add <code>lifecycle { prevent_destroy = true }</code> to production databases and storage buckets.</li>
+<li><strong>Decompose your state files:</strong> Don't put your VPC, Kubernetes cluster, and database into one giant 5,000-line state file. Split them into smaller, independent directories to reduce blast radius.</li>
+</ol>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>When you treat infrastructure as software:</p>
+<ul>
+<li>Every change goes through a <strong>Pull Request</strong>.</li>
+<li>Junior engineers can’t accidentally delete a database in a web console.</li>
+<li>You can rebuild your entire cloud infrastructure in a brand-new region with a single command.</li>
+</ul>
+<p><em>What was your biggest "aha!" moment when learning Terraform? Have you ever had to rescue a corrupted state file? Let me know in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

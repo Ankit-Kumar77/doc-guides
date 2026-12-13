@@ -1,16 +1,16 @@
-# Why GitHub Actions Won the CI/CD War (And How to Run It Like a Principal SRE)
+# Operating GitHub Actions at Scale
 
-### How OIDC passwordless cloud authentication, ephemeral ARC runners, and SHA-pinned reusable workflows turned CI/CD into a secure, developer-first superpower.
+*Use OIDC, pinned dependencies, reusable workflows, and build caching to run CI/CD securely and efficiently.*
 
----
+![GitHub Actions — Short-lived cloud access. Workflow job → OIDC identity token → Cloud credentials.](assets/github-actions-medium-article/cover.png)
 
 Remember what CI/CD looked like in 2017?
 
-You wrote code in GitHub. You pushed a commit. 
+You wrote code in GitHub. You pushed a commit.
 
 Then you had to open a new browser tab, log into a standalone Jenkins or TeamCity server, navigate through four nested folders, and hope the external webhook fired properly.
 
-If the build failed, you had to cross-reference timestamps between GitHub PR comments and external console logs. 
+If the build failed, you had to cross-reference timestamps between GitHub PR comments and external console logs.
 
 And the worst part? To deploy to AWS or GCP, you had to generate a permanent, high-privilege IAM Access Key (`AKIA...`), copy-paste it into an external secret vault, and pray that nobody accidentally leaked it.
 
@@ -22,42 +22,29 @@ But as enterprise teams scale, they often encounter billable minute budget shock
 
 Here is how modern platform engineers run GitHub Actions at production scale.
 
----
-
-## 1. The Death of API Keys: The OIDC Superpower
+## Cloud authentication with OIDC
 
 If your repository's GitHub Secrets still contain `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, you are operating on borrowed time.
 
 Static credentials are an SRE anti-pattern:
+
 * They don't expire automatically.
 * They get leaked into logs or developer workstations.
 * Rotating them across 200 repositories is an operational nightmare.
 
-### The Modern Way: OpenID Connect (OIDC)
+### Exchanging an OIDC token for temporary credentials
+
 With OIDC, **you store ZERO passwords or static keys in GitHub.**
 
-```
-+-------------------------------------------------------------------------+
-|                  THE OIDC PASSWORDLESS AUTHENTICATION FLOW              |
-+-------------------------------------------------------------------------+
-  [ Actions Runner ] === 1. Requests Short-Lived JWT ===> [ GitHub OIDC ]
-          |                                                      |
-          | <======== 2. Issues Cryptographic Token =============+
-          |
-          +===== 3. Presents JWT to AWS STS AssumeRole ==========> [ AWS Cloud ]
-                                                                     |
-          | <======== 4. Returns 15-Minute Temporary Credentials ====+
-          v
-  [ Deploys to EKS / S3 / Lambda with Zero Static Passwords! ]
-```
+![The OIDC passwordless authentication flow](assets/github-actions-medium-article/illustration-01.png)
+
+*Figure 1. The OIDC passwordless authentication flow.*
 
 When your workflow runs, GitHub generates a cryptographically signed JSON Web Token (JWT). AWS or Google Cloud verifies the signature, confirms that the request came from your exact repository and branch, and grants **temporary 15-minute credentials**.
 
 Once the build finishes, the credentials vanish forever.
 
----
-
-## 2. The Supply-Chain Trap: Why `@v4` Is an Anti-Pattern
+## Pinning third-party actions
 
 Here is the most common vulnerability in GitHub Actions:
 
@@ -66,9 +53,9 @@ Here is the most common vulnerability in GitHub Actions:
 - uses: actions/checkout@v4
 ```
 
-Tags in Git are **mutable pointers**. 
+Tags in Git are **mutable pointers**.
 
-If an attacker compromises a third-party open-source action or an author's GitHub account, they can push malicious code and move the `v4` tag to point to the poisoned commit. 
+If an attacker compromises a third-party open-source action or an author's GitHub account, they can push malicious code and move the `v4` tag to point to the poisoned commit.
 
 The next time your production deployment pipeline runs, it pulls the malicious tag and executes attacker-controlled code inside your build runner!
 
@@ -79,9 +66,7 @@ The next time your production deployment pipeline runs, it pulls the malicious t
 ```
 A commit SHA is **cryptographically immutable**. It cannot be secretly swapped out. Pair this with **Dependabot for Actions**, and Dependabot will automatically submit Pull Requests to bump your SHAs safely.
 
----
-
-## 3. The 3-Line YAML Tweak That Cuts Your Bill in Half
+## Canceling superseded workflow runs
 
 Imagine a developer pushes a commit to a Pull Request. The 10-minute test suite starts running.
 
@@ -90,6 +75,7 @@ Two minutes later, the developer notices a typo and pushes a second commit.
 By default, GitHub Actions will run **both builds simultaneously**, doubling your billable minutes—even though the first build's result is now completely irrelevant!
 
 ### The SRE Fix: `concurrency` with `cancel-in-progress`
+
 Add these three lines to the top of your workflow:
 
 ```yaml
@@ -100,9 +86,7 @@ concurrency:
 
 The moment a developer pushes a new commit, GitHub Actions **instantly terminates the obsolete in-flight build**, saving your team thousands of billable minutes every single month.
 
----
-
-## 4. Reusable Workflows: Stop Copy-Pasting 200 Lines of YAML
+## Reusable workflows
 
 If you have 50 microservices, do not write 50 separate container build and security scanning workflows.
 
@@ -126,9 +110,7 @@ jobs:
 
 The application team writes **10 lines of YAML**. The platform team updates security scanners, Docker caching, and linting in one central repo, protecting the entire company instantly.
 
----
-
-## 5. Turbocharging Builds: Docker Buildx with GHA Cache
+## Docker Buildx and GitHub Actions caching
 
 Building Docker images inside CI often wastes massive amounts of time re-downloading base layers.
 
@@ -147,9 +129,7 @@ Use the native **GitHub Actions Cache (`type=gha`)** backend inside Docker Build
 
 This stores intermediate layer caches directly in GitHub’s distributed backend, slashing your Docker build times from **8 minutes down to 35 seconds**.
 
----
-
-## 6. The 4 SRE Commandments of GitHub Actions
+## Workflow operations checklist
 
 1. **Enforce Least Privilege (`permissions:`):** Never run with default write permissions. Always declare minimal scopes:
    ```yaml
@@ -157,6 +137,7 @@ This stores intermediate layer caches directly in GitHub’s distributed backend
      contents: read
      id-token: write
    ```
+
 2. **Never Interpolate Untrusted Inputs into Inline Shells:** Passing `${{ github.event.issue.title }}` directly into a `run:` block allows script injection attacks. Always assign untrusted inputs to environment variables first (`env: TITLE: ${{ ... }}`).
 3. **Use Actions Runner Controller (ARC) at Scale:** If your billable minute costs are skyrocketing, deploy ARC on your own Kubernetes cluster to run ephemeral, self-hosted runner pods that scale up and down automatically.
 4. **Always Set Timeouts on Jobs:** Prevent hanging tasks or deadlocked tests from exhausting runner minutes:
@@ -166,17 +147,14 @@ This stores intermediate layer caches directly in GitHub’s distributed backend
        timeout-minutes: 30
    ```
 
----
-
-## Summary: A Platform Built for Velocity
+## Key takeaways
 
 GitHub Actions succeeded because it eliminated the barrier between code and operations.
 
 When you apply enterprise engineering hygiene:
+
 * Static passwords are replaced with **zero-trust OIDC**.
 * Supply-chain attacks are neutralized with **immutable SHA pinning**.
 * Duplicate pipelines collapse into **reusable golden workflows**.
-
----
 
 *What’s your biggest win (or biggest horror story) with GitHub Actions? Are you using GitHub-hosted runners or ARC on Kubernetes? Let me know in the comments!*

@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docker Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../DOCKER_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Docker Enterprise Guide</h1>
+    
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-executive-overview">1. Executive Overview</a></li><li><a href="#section-3-2-linux-kernel-primitives-what-is-a-container">2. Linux Kernel Primitives: What Is a Container?</a></li><li><a href="#section-4-3-docker-engine-architecture-deep-dive">3. Docker Engine Architecture Deep Dive</a></li><li><a href="#section-5-4-storage-drivers-overlay2-union-filesystem">4. Storage Drivers &amp; Overlay2 Union Filesystem</a></li><li><a href="#section-6-5-multi-stage-builds-distroless-images">5. Multi-Stage Builds &amp; Distroless Images</a></li><li><a href="#section-7-6-container-networking-embedded-dns">6. Container Networking &amp; Embedded DNS</a></li><li><a href="#section-8-7-persistent-data-volume-mechanics">7. Persistent Data &amp; Volume Mechanics</a></li><li><a href="#section-9-8-docker-compose-for-microservices">8. Docker Compose for Microservices</a></li><li><a href="#section-10-9-complete-production-multi-stage-dockerfile">9. Complete Production Multi-Stage Dockerfile</a></li><li><a href="#section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</a></li><li><a href="#section-12-11-security-hardening-rootless-containers">11. Security Hardening &amp; Rootless Containers</a></li><li><a href="#section-13-12-supply-chain-security-sboms-vulnerability-scanning">12. Supply Chain Security, SBOMs &amp; Vulnerability Scanning</a></li><li><a href="#section-14-13-image-registries-multi-architecture-builds-buildx">13. Image Registries &amp; Multi-Architecture Builds (Buildx)</a></li><li><a href="#section-15-14-logging-drivers-daemon-telemetry">14. Logging Drivers &amp; Daemon Telemetry</a></li><li><a href="#section-16-15-modern-buildkit-high-speed-cache-mounts">15. Modern BuildKit &amp; High-Speed Cache Mounts</a></li><li><a href="#section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</a></li><li><a href="#section-18-17-resource-sizing-memory-limits">17. Resource Sizing &amp; Memory Limits</a></li><li><a href="#section-19-18-architectural-comparison-docker-vs-podman">18. Architectural Comparison: Docker vs. Podman</a></li><li><a href="#section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</a></li><li><a href="#section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</a></li></ol></details>
+    <article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform Engineers, SREs, Systems Engineers, DevOps Architects, Software Engineers</li>
+<li><strong>Target Engine</strong> — Docker Engine v25+ / containerd v1.7+ / BuildKit v0.12+ (OCI Compliant)</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / Container Systems</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>Docker revolutionized modern computing by packaging applications and their runtime dependencies into lightweight, immutable, and portable Open Container Initiative (OCI) images. Unlike traditional hardware virtualization (Hypervisors/VMs), containers are not virtual machines; they are standard Linux processes isolated via native kernel primitives (<strong>Namespaces</strong> and <strong>cgroups</strong>) and layered over a Copy-on-Write (CoW) <strong>Overlay2</strong> union filesystem.</p>
+<h2 id="section-2-1-executive-overview">1. Executive Overview</h2>
+<h3>The "Works on My Machine" Dilemma</h3>
+<p>Before containers, software delivery was plagued by runtime drift:</p>
+<ol>
+<li><strong>Dependency Hell:</strong> Developer laptops ran Python 3.11 with OpenSSL 3.0, staging ran Python 3.9 on Debian, and production ran Python 3.8 on RHEL with conflicting shared object (<code>.so</code>) libraries.</li>
+<li><strong>Virtual Machine Hypervisor Overhead:</strong> Virtual machines (VMware, KVM) require running a full guest operating system, virtualized hardware BIOS, virtual memory tables, and duplicate kernels. A simple 15MB Go binary required a 2GB virtual machine image and took 60 seconds to boot.</li>
+<li><strong>Environment Contamination:</strong> Installing dependencies globally on host servers caused library collisions between co-located applications.</li>
+</ol>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/docker-enterprise-guide/diagram-01.png"><img alt="The Works on My Machine Dilemma (flow diagram). Shows Traditional Virtual Machine (Hypervisor Overhead); App A; Guest OS (Full Kernel + 2GB RAM); App B." loading="lazy" src="../../assets/docker-enterprise-guide/diagram-01.png"/></a><figcaption><p data-caption="">Figure 1. The Works on My Machine Dilemma (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/docker-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The Works on My Machine Dilemma (flow diagram). Shows Traditional Virtual Machine (Hypervisor Overhead); App A; Guest OS (Full Kernel + 2GB RAM); App B.</p></details></div></figcaption></figure>
+
+<h3>Core Problems Solved by Docker</h3>
+<ul>
+<li><strong>Immutable Packaging:</strong> Bundles application code, system binaries, runtime libraries, and configurations into a single cryptographic hash.</li>
+<li><strong>Sub-Second Process Startup:</strong> Containers share the host kernel, booting in milliseconds with zero guest OS overhead.</li>
+<li><strong>Standardized OCI Format:</strong> A container image built on macOS (x86/ARM) runs identically on AWS Graviton, Kubernetes, or bare-metal Linux.</li>
+</ul>
+<h2 id="section-3-2-linux-kernel-primitives-what-is-a-container">2. Linux Kernel Primitives: What Is a Container?</h2>
+<blockquote>
+<p>[!IMPORTANT]
+<strong>The SRE Reality:</strong> There is no such physical object as a "container" inside the Linux kernel. A container is simply a standard Linux process wrapped in <strong>Namespaces</strong> (for isolation) and throttled by <strong>Control Groups (cgroups)</strong> (for resource caps).</p>
+</blockquote>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/docker-enterprise-guide/diagram-02.png"><img alt="Linux Kernel Primitives What Is a Container (flow diagram). Shows Linux Kernel Isolation Boundaries; Linux Namespaces (What the Process CAN SEE); PID Namespace (Process Isolation: Container sees itself as PID 1); NET Namespace (Dedicated Virtual Interfaces, Routing Tables, IP)." loading="lazy" src="../../assets/docker-enterprise-guide/diagram-02.png"/></a><figcaption><p data-caption="">Figure 2. Linux Kernel Primitives What Is a Container (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/docker-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Linux Kernel Primitives What Is a Container (flow diagram). Shows Linux Kernel Isolation Boundaries; Linux Namespaces (What the Process CAN SEE); PID Namespace (Process Isolation: Container sees itself as PID 1); NET Namespace (Dedicated Virtual Interfaces, Routing Tables, IP).</p></details></div></figcaption></figure>
+
+<h2 id="section-4-3-docker-engine-architecture-deep-dive">3. Docker Engine Architecture Deep Dive</h2>
+<p>The Docker Engine is not a monolithic program. It is split into modular components adhering to OCI standards:</p>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/docker-enterprise-guide/diagram-03.png"><img alt="Docker Engine Architecture Deep Dive (flow diagram). Shows 1. Docker CLI Client (docker run / docker build); 2. dockerd (Docker Daemon)\n(Image management, volumes, networks, API routing); Container Runtime Stack; 3. containerd Daemon (CNCF Graduate)\n(Supervises container lifecycle, pulls images)." loading="lazy" src="../../assets/docker-enterprise-guide/diagram-03.png"/></a><figcaption><p data-caption="">Figure 3. Docker Engine Architecture Deep Dive (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/docker-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>Docker Engine Architecture Deep Dive (flow diagram). Shows 1. Docker CLI Client (docker run / docker build); 2. dockerd (Docker Daemon)\n(Image management, volumes, networks, API routing); Container Runtime Stack; 3. containerd Daemon (CNCF Graduate)\n(Supervises container lifecycle, pulls images).</p></details></div></figcaption></figure>
+
+<h3>The Role of <code>containerd-shim</code></h3>
+<p>Why doesn't <code>dockerd</code> manage container processes directly?</p>
+<ul>
+<li>If <code>dockerd</code> crashes or undergoes an upgrade, <strong>running containers do not terminate!</strong></li>
+<li>The lightweight <code>containerd-shim</code> remains running as the parent process, holding standard input/output streams open until the daemon recovers.</li>
+</ul>
+<h2 id="section-5-4-storage-drivers-overlay2-union-filesystem">4. Storage Drivers &amp; Overlay2 Union Filesystem</h2>
+<p>Docker images are composed of immutable, read-only layers stacked on top of each other using the <strong>Overlay2</strong> union filesystem.</p>
+<figure data-file="diagram-04.png" data-marker="FIGURE 4 PNG"><a href="../../assets/docker-enterprise-guide/diagram-04.png"><img alt="Storage Drivers &amp; Overlay2 Union Filesystem (flow diagram). Shows Overlay2 Layer Hierarchy on Disk; Top: Container Layer (Read-Write)\n(Deletes &amp; modifications stored here via Copy-on-Write); Layer 3: Read-Only (COPY ./app /app); Layer 2: Read-Only (RUN npm install --production)." loading="lazy" src="../../assets/docker-enterprise-guide/diagram-04.png"/></a><figcaption><p data-caption="">Figure 4. Storage Drivers &amp; Overlay2 Union Filesystem (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/docker-enterprise-guide/diagram-04.png">Download diagram-04.png</a><details><summary>Alt text</summary><p>Storage Drivers &amp; Overlay2 Union Filesystem (flow diagram). Shows Overlay2 Layer Hierarchy on Disk; Top: Container Layer (Read-Write)\n(Deletes &amp; modifications stored here via Copy-on-Write); Layer 3: Read-Only (COPY ./app /app); Layer 2: Read-Only (RUN npm install --production).</p></details></div></figcaption></figure>
+
+<h3>Copy-on-Write (CoW) Mechanics</h3>
+<ul>
+<li>When a container reads a file, it reads directly from the underlying read-only image layer.</li>
+<li>When a container modifies an existing file, Overlay2 copies the file <strong>up</strong> into the top writable container layer before applying changes.</li>
+<li>Multiple running containers instantiated from the same image <strong>share identical read-only layers in memory</strong>, dramatically reducing RAM consumption.</li>
+</ul>
+<h2 id="section-6-5-multi-stage-builds-distroless-images">5. Multi-Stage Builds &amp; Distroless Images</h2>
+<p>The single biggest operational anti-pattern in container engineering is shipping compilers, package managers, and development headers to production.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>BASE IMAGE</th>
+<th>COMPRESSED SIZE</th>
+<th>KNOWN CVEs (AVG)</th>
+<th>SUITABILITY</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ubuntu:22.04</code></td>
+<td>~78 MB</td>
+<td>15 - 30</td>
+<td>Heavy legacy tools; unsuitable for apps</td>
+</tr>
+<tr>
+<td><code>alpine:3.19</code></td>
+<td>~7 MB</td>
+<td>0 - 2</td>
+<td>General lightweight applications</td>
+</tr>
+<tr>
+<td><code>gcr.io/distroless</code></td>
+<td><strong>~2 MB - 20 MB</strong></td>
+<td><strong>0</strong></td>
+<td><strong>Enterprise Gold Standard (No Shell!)</strong></td>
+</tr>
+<tr>
+<td><code>scratch</code></td>
+<td><strong>0 MB</strong></td>
+<td><strong>0</strong></td>
+<td>Statically compiled Go / Rust binaries</td>
+</tr>
+</tbody>
+</table></div>
+<h3>The Multi-Stage Paradigm</h3>
+<p>Split compilation from runtime execution:</p>
+<pre><code class="language-dockerfile"># STAGE 1: Compilation Environment (Heavy: Compiler, Git, SDK)
+FROM golang:1.22-alpine AS builder
+WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /build/api-server .
+
+# STAGE 2: Production Distroless Runtime (Ultra-Minimal: Zero Shell, Zero Package Manager)
+FROM gcr.io/distroless/static-debian12:nonroot
+WORKDIR /app
+COPY --from=builder /build/api-server /app/api-server
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/app/api-server"]
+</code></pre>
+<p><em>Result: Shrinks container image size from 850 MB to 18 MB, eliminates 100% of package-manager vulnerabilities, and removes bash/sh so attackers cannot spawn interactive shells.</em></p>
+<h2 id="section-7-6-container-networking-embedded-dns">6. Container Networking &amp; Embedded DNS</h2>
+<p>Docker provides four built-in network drivers:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>DRIVER</th>
+<th>ISOLATION MECHANISM</th>
+<th>PRIMARY USE CASE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>bridge</strong> (Default)</td>
+<td>Virtual Linux bridge (<code>docker0</code> / user-defined)</td>
+<td>Standard microservices communicating on one host</td>
+</tr>
+<tr>
+<td><strong>host</strong></td>
+<td>Bypasses network namespaces uses host network directly</td>
+<td>Maximum throughput; ultra-low latency; binds ports directly to node interfaces</td>
+</tr>
+<tr>
+<td><strong>none</strong></td>
+<td>Disables all networking</td>
+<td>Air-gapped batch jobs; security isolation</td>
+</tr>
+<tr>
+<td><strong>overlay</strong></td>
+<td>VXLAN tunnels across hosts</td>
+<td>Docker Swarm multi-host clusters</td>
+</tr>
+</tbody>
+</table></div>
+<figure data-file="diagram-05.png" data-marker="FIGURE 5 PNG"><a href="../../assets/docker-enterprise-guide/diagram-05.png"><img alt="Container Networking &amp; Embedded DNS (flow diagram). Shows Host Network Stack (eth0: 192.168.1.50); User-Defined Bridge Network (172.20.0.0/16); Embedded DNS Resolver (127.0.0.11); vethA." loading="lazy" src="../../assets/docker-enterprise-guide/diagram-05.png"/></a><figcaption><p data-caption="">Figure 5. Container Networking &amp; Embedded DNS (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/docker-enterprise-guide/diagram-05.png">Download diagram-05.png</a><details><summary>Alt text</summary><p>Container Networking &amp; Embedded DNS (flow diagram). Shows Host Network Stack (eth0: 192.168.1.50); User-Defined Bridge Network (172.20.0.0/16); Embedded DNS Resolver (127.0.0.11); vethA.</p></details></div></figcaption></figure>
+
+<blockquote>
+<p>[!TIP]
+<strong>Production DNS Rule:</strong> The default legacy <code>bridge</code> network does <strong>not</strong> support automatic container name DNS resolution. Always create a <strong>User-Defined Bridge Network</strong> (<code>docker network create custom-net</code>) to unlock the embedded DNS server (<code>127.0.0.11</code>).</p>
+</blockquote>
+<h2 id="section-8-7-persistent-data-volume-mechanics">7. Persistent Data &amp; Volume Mechanics</h2>
+<p>Container filesystems are ephemeral. When a container is deleted, its top writable layer is wiped permanently.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>MECHANISM</th>
+<th>HOST STORAGE LOCATION</th>
+<th>PRIMARY USE CASE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Named Volume</strong></td>
+<td>Managed by Docker engine</td>
+<td>Production databases (PostgreSQL, Redis);</td>
+</tr>
+<tr>
+<td><em>(Recommended)</em></td>
+<td><code>/var/lib/docker/volumes/</code></td>
+<td>automated lifecycle; independent of host OS layout</td>
+</tr>
+<tr>
+<td><strong>Bind Mount</strong></td>
+<td>Explicit arbitrary host path (e.g. <code>/home/user/data</code>)</td>
+<td>Local developer source code mounting (<code>-v $PWD:/app</code>) Host system configuration injection</td>
+</tr>
+<tr>
+<td><strong>tmpfs Mount</strong></td>
+<td>Stored purely in host RAM (Never written to disk)</td>
+<td>High-speed transient data; sensitive secrets that must never persist on SSDs</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-9-8-docker-compose-for-microservices">8. Docker Compose for Microservices</h2>
+<p>Docker Compose defines and executes multi-container environments declaratively in YAML.</p>
+<h3>Production <code>docker-compose.yml</code></h3>
+<pre><code class="language-yaml">version: '3.8'
+
+services:
+  web-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: company/payment-api:v2.0
+    ports:
+      - "8080:8080"
+    environment:
+      - DATABASE_URL=postgres://app_user:secret@db:5432/payments
+    depends_on:
+      db:
+        condition: service_healthy    # Waits for DB healthcheck, NOT just container startup!
+    networks:
+      - internal-net
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_DB=payments
+      - POSTGRES_USER=app_user
+      - POSTGRES_PASSWORD=secret
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d payments"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - internal-net
+    restart: unless-stopped
+
+networks:
+  internal-net:
+    driver: bridge
+
+volumes:
+  pgdata:
+</code></pre>
+<h2 id="section-10-9-complete-production-multi-stage-dockerfile">9. Complete Production Multi-Stage Dockerfile</h2>
+<p>Below is a production-hardened Node.js Dockerfile adhering to least privilege, dumb-init PID 1 reaping, layer caching, and health checks.</p>
+<pre><code class="language-dockerfile"># -----------------------------------------------------------------------------
+# STAGE 1: Build Dependencies
+# -----------------------------------------------------------------------------
+FROM node:20-alpine AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --only=production &amp;&amp; cp -R node_modules /prod_node_modules
+RUN npm ci
+
+# -----------------------------------------------------------------------------
+# STAGE 2: Code Compilation
+# -----------------------------------------------------------------------------
+FROM node:20-alpine AS builder
+WORKDIR /app
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY . .
+RUN npm run build
+
+# -----------------------------------------------------------------------------
+# STAGE 3: Production Hardened Runtime
+# -----------------------------------------------------------------------------
+FROM node:20-alpine AS runner
+WORKDIR /app
+
+# 1. Install dumb-init for proper signal handling (SIGTERM) and zombie process reaping
+RUN apk add --no-cache dumb-init
+
+# 2. Run as non-root user (node user has UID 1000 in alpine)
+USER node:node
+
+# 3. Copy only necessary artifacts
+COPY --chown=node:node --from=dependencies /prod_node_modules ./node_modules
+COPY --chown=node:node --from=builder /app/dist ./dist
+COPY --chown=node:node package.json ./
+
+ENV NODE_ENV=production
+EXPOSE 3000
+
+# 4. Embedded Healthcheck
+HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
+  CMD wget --no-verbose --tries=1 --spider http://localhost:3000/healthz || exit 1
+
+ENTRYPOINT ["/usr/bin/dumb-init", "--"]
+CMD ["node", "dist/server.js"]
+</code></pre>
+<h2 id="section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</h2>
+<p>Test layer inspection, Copy-on-Write storage, and cgroup memory limits locally.</p>
+<h3>Step 1: Inspect Layer Architecture</h3>
+<pre><code class="language-bash"># Pull image and inspect physical layers
+docker pull alpine:3.19
+docker image inspect alpine:3.19 --format '{{json .RootFS.Layers}}'
+
+# View history and layer sizes
+docker history alpine:3.19
+</code></pre>
+<h3>Step 2: Test Copy-on-Write (CoW) Mechanics</h3>
+<pre><code class="language-bash"># Launch container and create a file
+docker run -d --name lab-cow alpine:3.19 sleep 1000
+docker exec lab-cow touch /created_in_container.txt
+
+# Inspect the exact files changed in the writable layer!
+docker diff lab-cow
+# Output: A /created_in_container.txt (A = Added)
+</code></pre>
+<h3>Step 3: Test Linux cgroup Memory Enforcement</h3>
+<pre><code class="language-bash"># Launch container with a strict 30MB memory limit
+docker run -m 30m --name oom-lab alpine:3.19 sh -c "python3 -c 'a = [1] * 10000000'"
+
+# Inspect container exit status
+docker inspect oom-lab --format '{{.State.OOMKilled}}'
+# Returns: true (Kernel cgroup OOM killer terminated process!)
+</code></pre>
+<h3>Step 4: Cleanup</h3>
+<pre><code class="language-bash">docker rm -f lab-cow oom-lab
+</code></pre>
+<h2 id="section-12-11-security-hardening-rootless-containers">11. Security Hardening &amp; Rootless Containers</h2>
+<figure data-file="diagram-06.png" data-marker="FIGURE 6 PNG"><a href="../../assets/docker-enterprise-guide/diagram-06.png"><img alt="Security Hardening &amp; Rootless Containers (flow diagram). Shows Docker Production Security Posture; 1. USER nonroot (Never run container as root UID 0); 2. --cap-drop=ALL (Drop all Linux kernel capabilities); 3. --read-only (Immutable root filesystem mount)." loading="lazy" src="../../assets/docker-enterprise-guide/diagram-06.png"/></a><figcaption><p data-caption="">Figure 6. Security Hardening &amp; Rootless Containers (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/docker-enterprise-guide/diagram-06.png">Download diagram-06.png</a><details><summary>Alt text</summary><p>Security Hardening &amp; Rootless Containers (flow diagram). Shows Docker Production Security Posture; 1. USER nonroot (Never run container as root UID 0); 2. --cap-drop=ALL (Drop all Linux kernel capabilities); 3. --read-only (Immutable root filesystem mount).</p></details></div></figcaption></figure>
+
+<h3>Production Security Flags</h3>
+<pre><code class="language-bash">docker run -d \
+  --name secure-app \
+  --user 10001:10001 \
+  --cap-drop=ALL \
+  --cap-add=NET_BIND_SERVICE \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=50m \
+  --security-opt=no-new-privileges \
+  my-app:v1.0
+</code></pre>
+<h2 id="section-13-12-supply-chain-security-sboms-vulnerability-scanning">12. Supply Chain Security, SBOMs &amp; Vulnerability Scanning</h2>
+<p>Before shipping any container image to production, scan it for CVE vulnerabilities and generate a <strong>Software Bill of Materials (SBOM)</strong>:</p>
+<pre><code class="language-bash"># 1. Scan image for critical security vulnerabilities using Trivy
+trivy image --severity HIGH,CRITICAL --exit-code 1 my-registry.com/app:v1.0
+
+# 2. Generate an SBOM in SPDX format using Docker Scout or Syft
+syft my-registry.com/app:v1.0 -o spdx-json=sbom.json
+</code></pre>
+<h2 id="section-14-13-image-registries-multi-architecture-builds-buildx">13. Image Registries &amp; Multi-Architecture Builds (Buildx)</h2>
+<p>With the rise of ARM64 processors (Apple Silicon, AWS Graviton), shipping x86-only images causes runtime emulation penalties.</p>
+<h3>Building Multi-Arch Images via Docker Buildx</h3>
+<pre><code class="language-bash"># Create and bootstrap a multi-architecture builder instance
+docker buildx create --name enterprise-builder --use
+docker buildx inspect --bootstrap
+
+# Compile and publish simultaneous AMD64 and ARM64 images
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  -t my-registry.com/app:v1.0 \
+  --push .
+</code></pre>
+<h2 id="section-15-14-logging-drivers-daemon-telemetry">14. Logging Drivers &amp; Daemon Telemetry</h2>
+<p>Default <code>json-file</code> logging writes endlessly to disk until servers run out of space.</p>
+<h3>Enforce Global Log Rotation (<code>/etc/docker/daemon.json</code>)</h3>
+<pre><code class="language-json">{
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "20m",
+    "max-file": "5"
+  },
+  "metrics-addr": "0.0.0.0:9323",
+  "experimental": true
+}
+</code></pre>
+<p><em>Guarantees container logs never consume more than 100 MB per container, and exposes internal Prometheus metrics on port 9323.</em></p>
+<h2 id="section-16-15-modern-buildkit-high-speed-cache-mounts">15. Modern BuildKit &amp; High-Speed Cache Mounts</h2>
+<p>Enable Docker <strong>BuildKit</strong> for concurrent layer execution and persistent package cache mounts:</p>
+<pre><code class="language-dockerfile"># syntax=docker/dockerfile:1.4
+FROM golang:1.22-alpine AS builder
+WORKDIR /app
+
+# Cache Go module downloads across independent builds!
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -o /app/server .
+</code></pre>
+<p><em>Reduces repeat build times by 90% by sharing package caches between runs.</em></p>
+<h2 id="section-17-16-troubleshooting-incident-response-runbook">16. Troubleshooting &amp; Incident Response Runbook</h2>
+<figure data-file="diagram-07.png" data-marker="FIGURE 7 PNG"><a href="../../assets/docker-enterprise-guide/diagram-07.png"><img alt="Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Container Fails to Run; Exit Code 0 Immediately; Fix: Process ran in background; CMD must run in foreground; Exit Code 137 (128 + 9)." loading="lazy" src="../../assets/docker-enterprise-guide/diagram-07.png"/></a><figcaption><p data-caption="">Figure 7. Troubleshooting &amp; Incident Response Runbook (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/docker-enterprise-guide/diagram-07.png">Download diagram-07.png</a><details><summary>Alt text</summary><p>Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Container Fails to Run; Exit Code 0 Immediately; Fix: Process ran in background; CMD must run in foreground; Exit Code 137 (128 + 9).</p></details></div></figcaption></figure>
+
+<h2 id="section-18-17-resource-sizing-memory-limits">17. Resource Sizing &amp; Memory Limits</h2>
+<pre><code class="language-bash"># Production Container Resource Constraints
+docker run -d \
+  --name worker \
+  --cpus="1.5" \
+  --memory="512m" \
+  --memory-reservation="256m" \
+  --pids-limit=100 \
+  my-worker:latest
+</code></pre>
+<ul>
+<li><code>--memory="512m"</code>: Hard memory limit. Exceeding this triggers the kernel OOM killer.</li>
+<li><code>--pids-limit=100</code>: Blocks fork-bomb attacks from exhausting host OS process IDs.</li>
+</ul>
+<h2 id="section-19-18-architectural-comparison-docker-vs-podman">18. Architectural Comparison: Docker vs. Podman</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>ATTRIBUTE</th>
+<th>DOCKER</th>
+<th>PODMAN (Pod Manager)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Architecture</td>
+<td>Client-Server (Heavy daemon)</td>
+<td><strong>Daemonless</strong> (Direct fork/exec via runc)</td>
+</tr>
+<tr>
+<td>Root Requirement</td>
+<td>Daemon runs as root default</td>
+<td><strong>Rootless by design</strong> (Standard unprivileged user)</td>
+</tr>
+<tr>
+<td>Systemd Integration</td>
+<td>Complex</td>
+<td>Native (<code>podman generate systemd</code>)</td>
+</tr>
+<tr>
+<td>Kubernetes Pods</td>
+<td>Single containers only</td>
+<td>Native pod grouping (<code>podman pod create</code>)</td>
+</tr>
+<tr>
+<td>Developer Ergonomics</td>
+<td>Ubiquitous; single standard</td>
+<td>Drop-in alias (<code>alias docker=podman</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Anti-Pattern</th>
+<th style="text-align:left">Operational Risk</th>
+<th style="text-align:left">Architectural Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Running as Root User (UID 0)</strong></td>
+<td style="text-align:left">Container escape vulnerabilities compromise the physical host.</td>
+<td style="text-align:left">Always declare <code>USER nonroot</code> in the Dockerfile.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Missing <code>.dockerignore</code></strong></td>
+<td style="text-align:left">Uploads giant <code>.git</code> folders and local secrets into build contexts.</td>
+<td style="text-align:left">Maintain a strict <code>.dockerignore</code> file.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Using <code>latest</code> Tags</strong></td>
+<td style="text-align:left">Non-deterministic builds; breaks reproducibility across environments.</td>
+<td style="text-align:left">Pin immutable semantic tags (<code>v2.4.1</code>) or git commit SHAs.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Hardcoding Secrets in Images</strong></td>
+<td style="text-align:left">API keys permanently baked into image layers.</td>
+<td style="text-align:left">Pass secrets at runtime via environment variables or secret vaults.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</h2>
+<p>Before approving any container image or host for production deployment:</p>
+<h3>1. Image Hygiene &amp; Optimization</h3>
+<ul>
+<li>[ ] Dockerfile uses multi-stage builds; build tools and compilers are excluded from final stage.</li>
+<li>[ ] Base image is minimal (<code>distroless</code>, <code>alpine</code>, or <code>scratch</code>).</li>
+<li>[ ] <code>.dockerignore</code> is present, excluding <code>.git</code>, <code>node_modules</code>, and local secrets.</li>
+<li>[ ] Image vulnerability scan (<code>trivy</code>) passes with zero CRITICAL findings.</li>
+</ul>
+<h3>2. Security &amp; Process Isolation</h3>
+<ul>
+<li>[ ] Container runs as an explicit non-root user (<code>USER 10001</code>).</li>
+<li>[ ] Sensitive capabilities are dropped (<code>--cap-drop=ALL</code>).</li>
+<li>[ ] Dumb-init or Tini is configured as PID 1 to handle signal forwarding and zombie reaping.</li>
+</ul>
+<h3>3. Reliability &amp; Host Safeguards</h3>
+<ul>
+<li>[ ] Healthcheck (<code>HEALTHCHECK</code>) is defined and verified passing.</li>
+<li>[ ] Hard memory limits (<code>--memory</code>) and CPU quotas are enforced.</li>
+<li>[ ] Host <code>/etc/docker/daemon.json</code> configures automated log rotation (<code>max-size: 20m</code>).</li>
+</ul>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

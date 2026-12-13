@@ -1,156 +1,72 @@
-# NGINX — Architecture, Event-Driven Core, Reverse Proxying, Security & Enterprise SRE Operations
+# NGINX Enterprise Guide
 
-> **Document Metadata**
-> - **Author:** Principal Site Reliability Engineer (SRE) & Edge Network Architect
-> - **Target Audience:** Platform Engineers, SREs, Edge Architects, DevOps Engineers, Security Engineers
-> - **Status:** Approved / Enterprise Production Standard
-> - **Target Engine:** NGINX Open Source v1.25+ / NGINX Plus (Linux epoll / kqueue)
-> - **Confluence Space:** Infrastructure Architecture / Platform Engineering / Edge Routing & Proxies
+- **Audience** — Platform Engineers, SREs, Edge Architects, DevOps Engineers, Security Engineers
+- **Target Engine** — NGINX Open Source v1.25+ / NGINX Plus (Linux epoll / kqueue)
+- **Suggested Confluence location** — Infrastructure Architecture / Platform Engineering / Edge Routing & Proxies
 
----
-
-## Executive Summary & Document Map
+## Executive summary
 
 NGINX is the world's most ubiquitous, high-performance HTTP server, reverse proxy, and Layer 7 load balancer. Designed specifically to solve the **C10K problem** (handling 10,000+ concurrent connections on a single server), NGINX replaces traditional blocking thread-per-connection architectures with an asynchronous, non-blocking, event-driven master-worker model that operates near the theoretical limits of Linux networking.
 
-```
-       +---------------------------------------------------------------------------------+
-       |                                   DOCUMENT MAP                                  |
-       +---------------------------------------------------------------------------------+
-       | 1. Executive Overview & C10K Problem   | 11. Edge Caching & Microcaching        |
-       | 2. Master-Worker & Event Loop Internals| 12. Security Headers & Host Hardening  |
-       | 3. Config Structure & Context Hierarchy| 13. High-Throughput Performance Tuning |
-       | 4. Location Matching Precedence Engine | 14. Observability, JSON Logs & Metrics |
-       | 5. Reverse Proxying & Load Balancing   | 15. Troubleshooting Runbook (502/504)  |
-       | 6. Header Mutation & WebSocket Upgrades| 16. Dynamic DNS Resolution in Upstreams|
-       | 7. Modern TLS 1.3 & Session Caching    | 17. NGINX as an API Gateway            |
-       | 8. Rate Limiting & Leaky Bucket Engine | 18. Comparison: NGINX vs Envoy vs HAProxy|
-       | 9. Complete Production NGINX Manifest  | 19. Common Mistakes & Anti-Patterns    |
-       | 10. Hands-On Implementation Lab (Docker)| 20. SRE Production Readiness Checklist |
-       +---------------------------------------------------------------------------------+
-```
-
----
-
-# 1. Executive Overview
+## 1. Executive Overview
 
 ### The C10K Problem & The Fall of Apache MPM Prefork
-In early internet architectures (e.g., Apache HTTPD with MPM Prefork), web servers assigned a **dedicated operating system thread or process to every single concurrent client connection**. 
+
+In early internet architectures (e.g., Apache HTTPD with MPM Prefork), web servers assigned a **dedicated operating system thread or process to every single concurrent client connection**.
 
 At enterprise scale (10,000+ simultaneous connections), this model collapses:
+
 1. **Context-Switching Thrashing:** The Linux kernel spends 80% of its CPU time switching thread registers and memory maps rather than processing HTTP traffic.
 2. **RAM Exhaustion:** Every thread allocates its own private call stack (typically 2MB to 8MB). 10,000 idle keepalive connections consume 80 Gigabytes of RAM just sitting idle.
 3. **Slowloris Vulnerability:** Attackers open thousands of connections and send 1 byte every 10 seconds, exhausting all worker threads and causing total denial-of-service.
 
-```mermaid
-flowchart TD
-    subgraph BlockingModel ["Legacy Thread-Per-Connection Model (Apache Prefork)"]
-        Client1["Client 1 (Slow Mobile)"] --> Thread1["Thread 1 (Blocked / 8MB RAM Stack)"]
-        Client2["Client 2 (Idle Keepalive)"] --> Thread2["Thread 2 (Blocked / 8MB RAM Stack)"]
-        ClientN["Client 10,000"] --> ThreadN["Thread Exhaustion! (RAM OOM & CPU Thrash)"]
-    end
+![The C10K Problem & The Fall of Apache MPM Prefork (flow diagram). Shows Legacy Thread-Per-Connection Model (Apache Prefork); Client 1 (Slow Mobile); Thread 1 (Blocked / 8MB RAM Stack); Client 2 (Idle Keepalive).](assets/nginx-enterprise-guide/diagram-01.png)
 
-    subgraph EventDrivenModel ["NGINX Non-Blocking Event Loop (epoll)"]
-        AllClients["100,000+ Concurrent HTTP Connections"] --> SingleWorker["1 Worker Process (Pinned to 1 CPU Core)"]
-        SingleWorker --> EventLoop["Single Threaded Event Loop\n(Linux epoll_wait: Only acts when socket is ready!)"]
-        EventLoop --> NonBlockIO["Asynchronous State Machine (Zero Memory Overhead per Idle Client)"]
-    end
+*Figure 1. The C10K Problem & The Fall of Apache MPM Prefork (flow diagram).*
 
-    classDef bad fill:#b71c1c,stroke:#e53935,stroke-width:2px,color:#fff;
-    classDef good fill:#0d47a1,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    class BlockingModel bad;
-    class EventDrivenModel good;
-```
-
----
-
-# 2. Master-Worker & Event Loop Architecture
+## 2. Master-Worker & Event Loop Architecture
 
 NGINX runs as a multi-process architecture with strict separation of concerns:
 
-```mermaid
-flowchart TD
-    subgraph MasterProcess ["Master Process (Runs as root: PID 101)"]
-        ReadConf["Reads & Validates nginx.conf"]
-        Binds["Binds Privileged Ports (80, 443)"]
-        Spawns["Spawns & Supervises Worker Processes"]
-        Signals["Handles Signals: SIGHUP (Reload), SIGUSR2 (Binary Upgrade)"]
-    end
+![Master-Worker & Event Loop Architecture (flow diagram). Shows Master Process (Runs as root: PID 101); Reads & Validates nginx.conf; Binds Privileged Ports (80, 443); Spawns & Supervises Worker Processes.](assets/nginx-enterprise-guide/diagram-02.png)
 
-    subgraph WorkerProcesses ["Worker Processes (Unprivileged 'nginx' User: Pinned to CPU Cores)"]
-        W1["Worker 1 (CPU Core 0)\n[epoll Event Loop: 10,000 Sockets]"]
-        W2["Worker 2 (CPU Core 1)\n[epoll Event Loop: 10,000 Sockets]"]
-    end
-
-    MasterProcess -->|Fork / Exec| W1 & W2
-
-    subgraph ZeroDowntimeReload ["Zero-Downtime Graceful Reload (SIGHUP)"]
-        NewWorkers["Spawns New Workers with New Configuration"]
-        OldWorkers["Old Workers Finish Active Requests Gracefully, Then Terminate"]
-    end
-
-    MasterProcess -.->|nginx -s reload| ZeroDowntimeReload
-
-    classDef master fill:#1a237e,stroke:#3949ab,stroke-width:2px,color:#fff;
-    classDef worker fill:#004d40,stroke:#00796b,stroke-width:2px,color:#fff;
-    class MasterProcess master;
-    class WorkerProcesses,ZeroDowntimeReload worker;
-```
+*Figure 2. Master-Worker & Event Loop Architecture (flow diagram).*
 
 ### 1. The Master Process
+
 Runs as `root` to bind privileged low ports (`80`, `443`) and read sensitive SSL private keys from disk. It never processes live client requests.
 
 ### 2. The Worker Processes
+
 Run as the unprivileged `nginx` user. Each worker is single-threaded and pinned to an individual physical CPU core via CPU affinity (`worker_cpu_affinity auto`).
 
 ### 3. The `epoll` Event Loop
+
 Instead of blocking on slow clients, the worker registers thousands of file descriptors with the Linux kernel's `epoll` subsystem. The kernel notifies the worker **only when data is ready to be read or written**, allowing a single process to handle 50,000+ connections concurrently.
 
----
-
-# 3. Configuration File Hierarchy & Contexts
+## 3. Configuration File Hierarchy & Contexts
 
 An NGINX configuration file is structured into a strict tree of **Contexts** (blocks wrapped in curly braces `{}`):
 
-```
-+-------------------------------------------------------------------------------------------------------+
-|                                    NGINX CONFIGURATION CONTEXT TREE                                   |
-+---------------------+-----------------------------+---------------------------------------------------+
-| CONTEXT             | SCOPE                       | DIRECTIVES ALLOWED                                |
-+---------------------+-----------------------------+---------------------------------------------------+
-| **`main`**          | Global server process       | `user`, `worker_processes`, `error_log`, `pid`    |
-| **`events`**        | Connection processing engine| `worker_connections`, `use epoll`, `multi_accept`  |
-| **`http`**          | Web / HTTP Layer 7 engine   | `include`, `gzip`, `ssl_ciphers`, `upstream`      |
-| **`server`**        | Virtual Host (FQDN & Port)  | `listen`, `server_name`, `ssl_certificate`        |
-| **`location`**      | URI routing rule            | `proxy_pass`, `try_files`, `root`, `limit_req`    |
-| **`upstream`**      | Backend pool load balancer  | `server`, `least_conn`, `keepalive`               |
-+---------------------+-----------------------------+---------------------------------------------------+
-```
+| CONTEXT | SCOPE | DIRECTIVES ALLOWED |
+| --- | --- | --- |
+| **`main`** | Global server process | `user`, `worker_processes`, `error_log`, `pid` |
+| **`events`** | Connection processing engine | `worker_connections`, `use epoll`, `multi_accept` |
+| **`http`** | Web / HTTP Layer 7 engine | `include`, `gzip`, `ssl_ciphers`, `upstream` |
+| **`server`** | Virtual Host (FQDN & Port) | `listen`, `server_name`, `ssl_certificate` |
+| **`location`** | URI routing rule | `proxy_pass`, `try_files`, `root`, `limit_req` |
+| **`upstream`** | Backend pool load balancer | `server`, `least_conn`, `keepalive` |
 
----
+## 4. Location Matching Precedence Engine
 
-# 4. Location Matching Precedence Engine
-
-When an HTTP request arrives, NGINX evaluates `location` blocks using a deterministic algorithm. 
+When an HTTP request arrives, NGINX evaluates `location` blocks using a deterministic algorithm.
 
 > [!WARNING]
 > **Common Misconception:** Location blocks are **NOT** evaluated in top-to-bottom order! NGINX follows strict priority rules:
 
-```mermaid
-flowchart TD
-    Req["Incoming URI: /api/v1/checkout"] --> Exact{"1. Exact Match? (= /path)"}
-    Exact -->|YES| ExecExact["Execute Exact Block (Highest Priority)"]
-    Exact -->|NO| PrefPrefix{"2. Preferential Prefix? (^~ /path)"}
-    
-    PrefPrefix -->|YES| ExecPref["Execute Preferential Prefix Block (Stops Regex Search!)"]
-    PrefPrefix -->|NO| Regex{"3. Regular Expression? (~ /regex or ~* case-insensitive)"}
-    
-    Regex -->|YES (First Match in File Order)| ExecRegex["Execute Regex Block"]
-    Regex -->|NO Match in Regexes| StandardPrefix["4. Longest Standard Prefix Match (e.g., /api)"]
+![Location Matching Precedence Engine (flow diagram). Shows Incoming URI: /api/v1/checkout; Execute Exact Block (Highest Priority); Execute Preferential Prefix Block (Stops Regex Search!); Execute Regex Block.](assets/nginx-enterprise-guide/diagram-03.png)
 
-    classDef eval fill:#0d47a1,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    class Req,Exact,PrefPrefix,Regex eval;
-```
+*Figure 3. Location Matching Precedence Engine (flow diagram).*
 
 ```
 +-------------------------------------------------------------------------------------------------------+
@@ -165,38 +81,16 @@ flowchart TD
 +----------+-----------------------+------------------------------------+-------------------------------+
 ```
 
----
-
-# 5. Reverse Proxying & Load Balancing
+## 5. Reverse Proxying & Load Balancing
 
 NGINX terminates client connections and establishes new upstream connections to backend application servers.
 
-```mermaid
-flowchart TD
-    subgraph ClientTier ["Untrusted Public Internet"]
-        Client["Client HTTPS Request\n(Keepalive: HTTP/2)"]
-    end
+![Reverse Proxying & Load Balancing (flow diagram). Shows Untrusted Public Internet; Client HTTPS Request\n(Keepalive: HTTP/2); NGINX Reverse Proxy (Layer 7 Routing & SSL Termination); proxy_pass http://backend_cluster;\n- Terminates TLS\n- Re-writes Host Header\n- Maintains Persistent Upstream Keepalive Pool.](assets/nginx-enterprise-guide/diagram-04.png)
 
-    subgraph NGINX_Edge ["NGINX Reverse Proxy (Layer 7 Routing & SSL Termination)"]
-        Proxy["proxy_pass http://backend_cluster;\n- Terminates TLS\n- Re-writes Host Header\n- Maintains Persistent Upstream Keepalive Pool"]
-    end
-
-    subgraph UpstreamPool ["Upstream Microservices Cluster"]
-        Node1["App Node 1 (10.0.1.10:8080)"]
-        Node2["App Node 2 (10.0.1.11:8080)"]
-        Node3["App Node 3 (10.0.1.12:8080)"]
-    end
-
-    Client -->|Port 443| Proxy
-    Proxy -->|Load Balanced TCP| Node1 & Node2 & Node3
-
-    classDef edge fill:#0d47a1,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    classDef up fill:#004d40,stroke:#00796b,stroke-width:2px,color:#fff;
-    class Proxy edge;
-    class Node1,Node2,Node3 up;
-```
+*Figure 4. Reverse Proxying & Load Balancing (flow diagram).*
 
 ### The Trailing Slash `proxy_pass` Pitfall
+
 The presence or absence of a trailing slash in `proxy_pass` completely alters URI rewriting behavior:
 
 ```nginx
@@ -213,9 +107,7 @@ location /api/ {
 # Request: /api/v1/users ---> Proxied to Upstream as: /api/v1/users
 ```
 
----
-
-# 6. Header Mutation & WebSocket Upgrades
+## 6. Header Mutation & WebSocket Upgrades
 
 When proxying traffic, NGINX strips the client's original host and IP by default. You must explicitly pass them forward:
 
@@ -232,9 +124,7 @@ proxy_set_header Upgrade $http_upgrade;
 proxy_set_header Connection "upgrade";
 ```
 
----
-
-# 7. Modern TLS 1.3 & Session Caching
+## 7. Modern TLS 1.3 & Session Caching
 
 Enforce modern cryptographic security while minimizing CPU overhead:
 
@@ -255,21 +145,13 @@ ssl_stapling_verify on;
 resolver 1.1.1.1 8.8.8.8 valid=300s;
 ```
 
----
-
-# 8. Rate Limiting & Leaky Bucket Engine
+## 8. Rate Limiting & Leaky Bucket Engine
 
 NGINX implements rate limiting using the **Leaky Bucket Algorithm**:
 
-```mermaid
-flowchart TD
-    Req["Incoming Client Requests"] --> Bucket["Leaky Bucket Buffer (capacity: burst=10)"]
-    Bucket -->|Constant Leak Rate: 10 req/sec| Backend["Allowed to Application"]
-    Bucket -->|Bucket Overflow!| Reject["HTTP 429 Too Many Requests"]
+![Rate Limiting & Leaky Bucket Engine (flow diagram). Shows Incoming Client Requests; Leaky Bucket Buffer (capacity: burst=10); Allowed to Application; HTTP 429 Too Many Requests.](assets/nginx-enterprise-guide/diagram-05.png)
 
-    classDef rate fill:#b71c1c,stroke:#e53935,stroke-width:2px,color:#fff;
-    class Req,Bucket,Backend,Reject rate;
-```
+*Figure 5. Rate Limiting & Leaky Bucket Engine (flow diagram).*
 
 ```nginx
 # Define 10MB in-memory zone tracking client IPs at 10 requests/second
@@ -285,9 +167,7 @@ server {
 }
 ```
 
----
-
-# 9. Complete Production Hardened NGINX Manifest
+## 9. Complete Production Hardened NGINX Manifest
 
 Below is an enterprise-grade `/etc/nginx/nginx.conf` designed for high throughput, security, microcaching, and structured observability.
 
@@ -401,9 +281,7 @@ http {
 }
 ```
 
----
-
-# 10. Hands-On Implementation Lab
+## 10. Hands-On Implementation Lab
 
 Test NGINX reverse proxying, load balancing, and rate limiting locally using Docker Compose.
 
@@ -474,9 +352,7 @@ for i in {1..10}; do curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8
 docker compose down
 ```
 
----
-
-# 11. Edge Caching & Microcaching
+## 11. Edge Caching & Microcaching
 
 Save 90%+ of backend compute resources by caching API responses for just 1–5 seconds (**Microcaching**):
 
@@ -496,9 +372,7 @@ server {
 }
 ```
 
----
-
-# 12. Security Headers & Host Hardening
+## 12. Security Headers & Host Hardening
 
 Protect against clickjacking, MIME sniffing, and cross-site scripting:
 
@@ -516,29 +390,20 @@ add_header X-Content-Type-Options "nosniff" always;
 add_header Content-Security-Policy "default-src 'self' https: data: 'unsafe-inline'" always;
 ```
 
----
+## 13. High-Throughput Performance Tuning
 
-# 13. High-Throughput Performance Tuning
+| DIRECTIVE | RECOMMENDED VALUE | PERFORMANCE IMPACT |
+| --- | --- | --- |
+| `sendfile` | `on` | Zero-copy DMA transfer from disk direct to socket buffer. |
+| `tcp_nopush` | `on` | Sends HTTP response headers and body in a single full packet. |
+| `tcp_nodelay` | `on` | Disables Nagle's algorithm for low-latency small packets. |
+| `worker_rlimit_nofile` | `65535` | Increases file descriptor limits for worker processes. |
+| `keepalive` | `64` (in upstream) | Reuses persistent TCP sockets to backends (No 3-way handshake) |
 
-```
-+-------------------------------------------------------------------------------------------------------+
-|                                  PERFORMANCE TUNING DIRECTIVES MATRIX                                 |
-+---------------------+-------------------+-------------------------------------------------------------+
-| DIRECTIVE           | RECOMMENDED VALUE | PERFORMANCE IMPACT                                          |
-+---------------------+-------------------+-------------------------------------------------------------+
-| `sendfile`          | `on`              | Zero-copy DMA transfer from disk direct to socket buffer.   |
-| `tcp_nopush`        | `on`              | Sends HTTP response headers and body in a single full packet.|
-| `tcp_nodelay`       | `on`              | Disables Nagle's algorithm for low-latency small packets.   |
-| `worker_rlimit_nofile`| `65535`         | Increases file descriptor limits for worker processes.      |
-| `keepalive`         | `64` (in upstream)| Reuses persistent TCP sockets to backends (No 3-way handshake)|
-+---------------------+-------------------+-------------------------------------------------------------+
-```
-
----
-
-# 14. Observability, JSON Logs & Metrics
+## 14. Observability, JSON Logs & Metrics
 
 ### Upstream Response Time vs. Request Time
+
 - `$request_time`: Total time from the moment the first client byte was read until the last byte was acknowledged. (Includes client network latency).
 - `$upstream_response_time`: Exact time spent waiting for the backend application server to respond.
 
@@ -547,28 +412,13 @@ add_header Content-Security-Policy "default-src 'self' https: data: 'unsafe-inli
 tail -n 1000 /var/log/nginx/access_json.log | jq -r '[.upstream_response_time, .request] | @tsv' | sort -rn | head -n 10
 ```
 
----
+## 15. Troubleshooting & Incident Response Runbook
 
-# 15. Troubleshooting & Incident Response Runbook
+![Troubleshooting & Incident Response Runbook (flow diagram). Shows HTTP Error Returned to Client; Backend connection refused\nFix: Backend crashed or not listening on port; Backend took too long\nFix: Check database locks, increase proxy_read_timeout; Upload body exceeded cap\nFix: Increase client_max_body_size (default: 1M).](assets/nginx-enterprise-guide/diagram-06.png)
 
-```mermaid
-flowchart TD
-    Error["HTTP Error Returned to Client"] --> Status{Status Code?}
+*Figure 6. Troubleshooting & Incident Response Runbook (flow diagram).*
 
-    Status -->|502 BAD GATEWAY| Err502["Backend connection refused\nFix: Backend crashed or not listening on port"]
-    Status -->|504 GATEWAY TIMEOUT| Err504["Backend took too long\nFix: Check database locks, increase proxy_read_timeout"]
-    Status -->|413 ENTITY TOO LARGE| Err413["Upload body exceeded cap\nFix: Increase client_max_body_size (default: 1M)"]
-    Status -->|WORKER EXHAUSTION (ERROR LOG)| ErrWorker["Worker connections exhausted\nFix: Increase worker_connections & worker_rlimit_nofile"]
-
-    classDef root fill:#b71c1c,stroke:#e53935,stroke-width:2px,color:#fff;
-    classDef diag fill:#0d47a1,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    class Error root;
-    class Err502,Err504,Err413,ErrWorker diag;
-```
-
----
-
-# 16. Dynamic DNS Resolution in Upstreams
+## 16. Dynamic DNS Resolution in Upstreams
 
 When proxying to cloud load balancers (AWS ALBs) or Kubernetes services where IPs change dynamically, standard NGINX caches the DNS IP **at startup**, causing `502 Bad Gateway` errors when the cloud balancer rotates IPs!
 
@@ -585,9 +435,7 @@ server {
 }
 ```
 
----
-
-# 17. NGINX as an API Gateway
+## 17. NGINX as an API Gateway
 
 Validate authentication tokens before traffic ever touches backend microservices:
 
@@ -607,27 +455,17 @@ location = /internal/auth/validate {
 }
 ```
 
----
+## 18. Architectural Comparison: NGINX vs. HAProxy vs. Envoy
 
-# 18. Architectural Comparison: NGINX vs. HAProxy vs. Envoy
+| ATTRIBUTE | NGINX | HAPROXY | ENVOY PROXY |
+| --- | --- | --- | --- |
+| Best Use Case | Static Web + Reverse Proxy | Raw TCP / L4/L7 Concurrency | Service Mesh & K8s |
+| Memory Efficiency | **Extremely High** | **Extremely High** | Moderate |
+| Dynamic Config | Reload (`SIGHUP`) or Plus | Runtime Socket / Dynamic | **xDS gRPC APIs** |
+| Ecosystem & Docs | **Largest on Earth** | Mature | CNCF Standard |
+| HTTP/3 & QUIC | Supported (Modern v1.25+) | Supported | Fully Native |
 
-```
-+-------------------------------------------------------------------------------------------------------+
-|                                    EDGE PROXY COMPARISON MATRIX                                       |
-+---------------------+-----------------------------+-----------------------------+---------------------+
-| ATTRIBUTE           | NGINX                       | HAPROXY                     | ENVOY PROXY         |
-+---------------------+-----------------------------+-----------------------------+---------------------+
-| Best Use Case       | Static Web + Reverse Proxy  | Raw TCP / L4/L7 Concurrency | Service Mesh & K8s  |
-| Memory Efficiency   | **Extremely High**          | **Extremely High**          | Moderate            |
-| Dynamic Config      | Reload (`SIGHUP`) or Plus   | Runtime Socket / Dynamic    | **xDS gRPC APIs**   |
-| Ecosystem & Docs    | **Largest on Earth**        | Mature                      | CNCF Standard       |
-| HTTP/3 & QUIC       | Supported (Modern v1.25+)   | Supported                   | Fully Native        |
-+---------------------+-----------------------------+-----------------------------+---------------------+
-```
-
----
-
-# 19. Common Mistakes & Anti-Patterns
+## 19. Common Mistakes & Anti-Patterns
 
 | Anti-Pattern | Operational Risk | Architectural Fix |
 | :--- | :--- | :--- |
@@ -636,31 +474,26 @@ location = /internal/auth/validate {
 | **Unbounded Upload Limits** | Large client requests crash backends or trigger 413s. | Explicitly configure `client_max_body_size 10M;`. |
 | **Static DNS Caching on Cloud ALBs** | Requests fail with 502 when cloud load balancer IPs rotate. | Use `resolver` and pass upstreams via variables. |
 
----
-
-# 20. SRE Production Readiness Checklist
+## 20. SRE Production Readiness Checklist
 
 Before signing off on any production NGINX edge deployment:
 
-```
-+----------------------------------------------------------------------------------------------------+
-|                                SRE NGINX PRODUCTION READINESS GATE                                 |
-+----------------------------------------------------------------------------------------------------+
-```
-
 ### 1. Concurrency & Performance
+
 - [ ] `worker_processes auto;` and `worker_cpu_affinity auto;` are configured.
 - [ ] `worker_connections` set to ≥ 4096 and `worker_rlimit_nofile` set to ≥ 65535.
 - [ ] `sendfile`, `tcp_nopush`, and `tcp_nodelay` are enabled.
 - [ ] Upstream blocks configure persistent `keepalive` sockets.
 
 ### 2. Cryptographic Security & Hardening
+
 - [ ] `server_tokens off;` hides NGINX version string.
 - [ ] TLS 1.0 and 1.1 are disabled; TLS 1.2 and 1.3 enforced.
 - [ ] HSTS, X-Frame-Options, and X-Content-Type-Options headers are active.
 - [ ] Rate limiting zones (`limit_req_zone`) protect sensitive API endpoints.
 
 ### 3. Observability & Logging
+
 - [ ] Access logs format structured JSON including `$request_time` and `$upstream_response_time`.
 - [ ] Log rotation (`logrotate`) is active with compression enabled.
 - [ ] Healthcheck endpoint (`/healthz`) is defined with access logging disabled.

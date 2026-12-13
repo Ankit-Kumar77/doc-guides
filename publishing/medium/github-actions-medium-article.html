@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Operating GitHub Actions at Scale</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../GITHUB_ACTIONS_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Operating GitHub Actions at Scale</h1>
+    <p class="lede" id="subtitle">Use OIDC, pinned dependencies, reusable workflows, and build caching to run CI/CD securely and efficiently.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-cloud-authentication-with-oidc">Cloud authentication with OIDC</a></li><li><a href="#section-2-pinning-third-party-actions">Pinning third-party actions</a></li><li><a href="#section-3-canceling-superseded-workflow-runs">Canceling superseded workflow runs</a></li><li><a href="#section-4-reusable-workflows">Reusable workflows</a></li><li><a href="#section-5-docker-buildx-and-github-actions-caching">Docker Buildx and GitHub Actions caching</a></li><li><a href="#section-6-workflow-operations-checklist">Workflow operations checklist</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/github-actions-medium-article/cover.png"><img alt="GitHub Actions — Short-lived cloud access. Workflow job → OIDC identity token → Cloud credentials." loading="lazy" src="../../assets/github-actions-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/github-actions-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>GitHub Actions — Short-lived cloud access. Workflow job → OIDC identity token → Cloud credentials.</p></details></div></figcaption></figure>
+<p>Remember what CI/CD looked like in 2017?</p>
+<p>You wrote code in GitHub. You pushed a commit.</p>
+<p>Then you had to open a new browser tab, log into a standalone Jenkins or TeamCity server, navigate through four nested folders, and hope the external webhook fired properly.</p>
+<p>If the build failed, you had to cross-reference timestamps between GitHub PR comments and external console logs.</p>
+<p>And the worst part? To deploy to AWS or GCP, you had to generate a permanent, high-privilege IAM Access Key (<code>AKIA...</code>), copy-paste it into an external secret vault, and pray that nobody accidentally leaked it.</p>
+<p><strong>GitHub Actions killed that entire paradigm.</strong></p>
+<p>By embedding the workflow engine directly inside the repository and triggering on native GitHub events, GitHub Actions created a seamless, single-pane-of-glass experience.</p>
+<p>But as enterprise teams scale, they often encounter billable minute budget shock, supply-chain vulnerabilities, and messy YAML sprawl.</p>
+<p>Here is how modern platform engineers run GitHub Actions at production scale.</p>
+<h2 id="section-1-cloud-authentication-with-oidc">Cloud authentication with OIDC</h2>
+<p>If your repository's GitHub Secrets still contain <code>AWS_ACCESS_KEY_ID</code> and <code>AWS_SECRET_ACCESS_KEY</code>, you are operating on borrowed time.</p>
+<p>Static credentials are an SRE anti-pattern:</p>
+<ul>
+<li>They don't expire automatically.</li>
+<li>They get leaked into logs or developer workstations.</li>
+<li>Rotating them across 200 repositories is an operational nightmare.</li>
+</ul>
+<h3>Exchanging an OIDC token for temporary credentials</h3>
+<p>With OIDC, <strong>you store ZERO passwords or static keys in GitHub.</strong></p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/github-actions-medium-article/illustration-01.png"><img alt="The OIDC passwordless authentication flow" loading="lazy" src="../../assets/github-actions-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. The OIDC passwordless authentication flow.</p><div class="image-meta"><a download="" href="../../assets/github-actions-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>The OIDC passwordless authentication flow</p></details></div></figcaption></figure>
+
+<p>When your workflow runs, GitHub generates a cryptographically signed JSON Web Token (JWT). AWS or Google Cloud verifies the signature, confirms that the request came from your exact repository and branch, and grants <strong>temporary 15-minute credentials</strong>.</p>
+<p>Once the build finishes, the credentials vanish forever.</p>
+<h2 id="section-2-pinning-third-party-actions">Pinning third-party actions</h2>
+<p>Here is the most common vulnerability in GitHub Actions:</p>
+<pre><code class="language-yaml"># ❌ DANGEROUS: Pinning to a mutable release tag
+- uses: actions/checkout@v4
+</code></pre>
+<p>Tags in Git are <strong>mutable pointers</strong>.</p>
+<p>If an attacker compromises a third-party open-source action or an author's GitHub account, they can push malicious code and move the <code>v4</code> tag to point to the poisoned commit.</p>
+<p>The next time your production deployment pipeline runs, it pulls the malicious tag and executes attacker-controlled code inside your build runner!</p>
+<h3>The Production Standard: Pin to the Full Commit SHA</h3>
+<pre><code class="language-yaml"># ✅ SECURE: Pin to the immutable commit SHA with a version comment
+- uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+</code></pre>
+<p>A commit SHA is <strong>cryptographically immutable</strong>. It cannot be secretly swapped out. Pair this with <strong>Dependabot for Actions</strong>, and Dependabot will automatically submit Pull Requests to bump your SHAs safely.</p>
+<h2 id="section-3-canceling-superseded-workflow-runs">Canceling superseded workflow runs</h2>
+<p>Imagine a developer pushes a commit to a Pull Request. The 10-minute test suite starts running.</p>
+<p>Two minutes later, the developer notices a typo and pushes a second commit.</p>
+<p>By default, GitHub Actions will run <strong>both builds simultaneously</strong>, doubling your billable minutes—even though the first build's result is now completely irrelevant!</p>
+<h3>The SRE Fix: <code>concurrency</code> with <code>cancel-in-progress</code></h3>
+<p>Add these three lines to the top of your workflow:</p>
+<pre><code class="language-yaml">concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+</code></pre>
+<p>The moment a developer pushes a new commit, GitHub Actions <strong>instantly terminates the obsolete in-flight build</strong>, saving your team thousands of billable minutes every single month.</p>
+<h2 id="section-4-reusable-workflows">Reusable workflows</h2>
+<p>If you have 50 microservices, do not write 50 separate container build and security scanning workflows.</p>
+<p>Use <strong>Reusable Workflows (<code>workflow_call</code>)</strong> to build a single "golden pipeline" maintained by your platform engineering team:</p>
+<pre><code class="language-yaml"># In the application repository (.github/workflows/deploy.yml)
+name: Deploy Service
+on:
+  push:
+    branches: [main]
+
+jobs:
+  run-pipeline:
+    uses: company-org/platform-workflows/.github/workflows/standard-ci.yml@v2.0.0
+    with:
+      app-name: "payment-service"
+      environment: "production"
+    secrets: inherit
+</code></pre>
+<p>The application team writes <strong>10 lines of YAML</strong>. The platform team updates security scanners, Docker caching, and linting in one central repo, protecting the entire company instantly.</p>
+<h2 id="section-5-docker-buildx-and-github-actions-caching">Docker Buildx and GitHub Actions caching</h2>
+<p>Building Docker images inside CI often wastes massive amounts of time re-downloading base layers.</p>
+<p>Use the native <strong>GitHub Actions Cache (<code>type=gha</code>)</strong> backend inside Docker Buildx:</p>
+<pre><code class="language-yaml">- name: Build and Push Container Image
+  uses: docker/build-push-action@v5
+  with:
+    context: .
+    push: true
+    tags: my-registry.com/app:${{ github.sha }}
+    cache-from: type=gha
+    cache-to: type=gha,mode=max
+</code></pre>
+<p>This stores intermediate layer caches directly in GitHub’s distributed backend, slashing your Docker build times from <strong>8 minutes down to 35 seconds</strong>.</p>
+<h2 id="section-6-workflow-operations-checklist">Workflow operations checklist</h2>
+<ol>
+<li>
+<p><strong>Enforce Least Privilege (<code>permissions:</code>):</strong> Never run with default write permissions. Always declare minimal scopes:</p>
+<pre><code class="language-yaml">permissions:
+  contents: read
+  id-token: write
+</code></pre>
+</li>
+<li>
+<p><strong>Never Interpolate Untrusted Inputs into Inline Shells:</strong> Passing <code>${{ github.event.issue.title }}</code> directly into a <code>run:</code> block allows script injection attacks. Always assign untrusted inputs to environment variables first (<code>env: TITLE: ${{ ... }}</code>).</p>
+</li>
+<li>
+<p><strong>Use Actions Runner Controller (ARC) at Scale:</strong> If your billable minute costs are skyrocketing, deploy ARC on your own Kubernetes cluster to run ephemeral, self-hosted runner pods that scale up and down automatically.</p>
+</li>
+<li>
+<p><strong>Always Set Timeouts on Jobs:</strong> Prevent hanging tasks or deadlocked tests from exhausting runner minutes:</p>
+<pre><code class="language-yaml">jobs:
+  test:
+    timeout-minutes: 30
+</code></pre>
+</li>
+</ol>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>GitHub Actions succeeded because it eliminated the barrier between code and operations.</p>
+<p>When you apply enterprise engineering hygiene:</p>
+<ul>
+<li>Static passwords are replaced with <strong>zero-trust OIDC</strong>.</li>
+<li>Supply-chain attacks are neutralized with <strong>immutable SHA pinning</strong>.</li>
+<li>Duplicate pipelines collapse into <strong>reusable golden workflows</strong>.</li>
+</ul>
+<p><em>What’s your biggest win (or biggest horror story) with GitHub Actions? Are you using GitHub-hosted runners or ARC on Kubernetes? Let me know in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

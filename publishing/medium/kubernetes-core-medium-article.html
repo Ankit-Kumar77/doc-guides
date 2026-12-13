@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How Kubernetes Works: Reconciliation, Workloads, and Health Probes</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../KUBERNETES_CORE_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">How Kubernetes Works: Reconciliation, Workloads, and Health Probes</h1>
+    <p class="lede" id="subtitle">Follow the control loop from desired state to running Pods and learn how to diagnose common workload failures.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-control-plane-and-worker-nodes">Control plane and worker nodes</a></li><li><a href="#section-2-declarative-reconciliation">Declarative reconciliation</a></li><li><a href="#section-3-four-common-pod-failure-states">Four common Pod failure states</a></li><li><a href="#section-4-choosing-startup-readiness-and-liveness-probes">Choosing startup, readiness, and liveness probes</a></li><li><a href="#section-5-anatomy-of-a-workload-manifest">Anatomy of a workload manifest</a></li><li><a href="#section-6-workload-operations-checklist">Workload operations checklist</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/kubernetes-core-medium-article/cover.png"><img alt="Kubernetes — The reconciliation loop. Desired state → Controller compares → Workload changes." loading="lazy" src="../../assets/kubernetes-core-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/kubernetes-core-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>Kubernetes — The reconciliation loop. Desired state → Controller compares → Workload changes.</p></details></div></figcaption></figure>
+<p>The first time you encounter Kubernetes, it feels like an overwhelming sea of enterprise acronyms:</p>
+<p><em>CNI, CSI, CRI, HPA, PDB, OOMKilled, CrashLoopBackOff, etcd, kubelet, EndpointSlices.</em></p>
+<p>You read tutorials that throw 50-line YAML manifests at you before explaining what a "Pod" actually is. You run a deployment, something goes wrong, and your pod enters a mysterious state called <code>CrashLoopBackOff</code>.</p>
+<p>You wonder: <em>"Why did we abandon simple Docker containers for this complicated beast?"</em></p>
+<p>We abandoned simple containers because <strong>containers don't heal themselves</strong>.</p>
+<p>If a physical server dies at 3:00 AM on a Saturday, a plain Docker container dies with it. Nobody is there to notice, nobody is there to provision a new server, and nobody is there to reroute network traffic.</p>
+<p><strong>Kubernetes is the autonomous operating system for cloud compute.</strong></p>
+<p>Here is the clean mental model that makes Kubernetes click—once and for all.</p>
+<h2 id="section-1-control-plane-and-worker-nodes">Control plane and worker nodes</h2>
+<p>Think of a Kubernetes cluster like a world-class <strong>Symphony Orchestra</strong>:</p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/kubernetes-core-medium-article/illustration-01.png"><img alt="The Kubernetes orchestra mental model" loading="lazy" src="../../assets/kubernetes-core-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. The Kubernetes orchestra mental model.</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>The Kubernetes orchestra mental model</p></details></div></figcaption></figure>
+
+<ol>
+<li><strong><code>etcd</code> is the Sheet Music:</strong> A distributed, bulletproof ledger that records exactly what notes should be played (e.g., <em>"There must be 5 replicas of the API running"</em>).</li>
+<li><strong><code>kube-apiserver</code> is the Conductor:</strong> Every musician and stagehand watches the Conductor. Nobody talks directly to each other; all communication goes through the API server.</li>
+<li><strong><code>kube-scheduler</code> is the Stage Manager:</strong> Decides which musician sits in which chair based on space, lighting, and instrument size.</li>
+<li><strong><code>kubelet</code> is the Musician on Stage:</strong> The agent running on every physical node. It receives instructions from the conductor and makes sure the container instruments are playing smoothly.</li>
+</ol>
+<h2 id="section-2-declarative-reconciliation">Declarative reconciliation</h2>
+<p>In traditional scripting, you write <strong>Imperative</strong> commands: <em>"Start container A, wait 5 seconds, mount disk B."</em> If step 2 fails, the script crashes, leaving half-built zombie infrastructure.</p>
+<p>Kubernetes operates on <strong>Declarative Desired State</strong>:</p>
+<blockquote>
+<p><strong>"I don't care how you do it. Just ensure that 3 healthy replicas of my app are always running."</strong></p>
+</blockquote>
+<figure data-file="illustration-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/kubernetes-core-medium-article/illustration-02.png"><img alt="The reconciliation loop (every second)" loading="lazy" src="../../assets/kubernetes-core-medium-article/illustration-02.png"/></a><figcaption><p data-caption="">Figure 2. The reconciliation loop (every second).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-medium-article/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>The reconciliation loop (every second)</p></details></div></figcaption></figure>
+
+<p>Controllers run this loop continuously. If a hardware node catches fire, the controller detects that the live count is less than the desired count, and <strong>instantly schedules replacement pods on healthy nodes</strong>.</p>
+<p>Self-healing isn't magic—it’s an infinite <code>while(true)</code> loop reconciling reality against <code>etcd</code>.</p>
+<h2 id="section-3-four-common-pod-failure-states">Four common Pod failure states</h2>
+<p>When something breaks, Kubernetes outputs four distinct error states. Here is the translation guide:</p>
+<figure data-file="illustration-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/kubernetes-core-medium-article/illustration-03.png"><img alt="Kubernetes failure translator" loading="lazy" src="../../assets/kubernetes-core-medium-article/illustration-03.png"/></a><figcaption><p data-caption="">Figure 3. Kubernetes failure translator.</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-medium-article/illustration-03.png">Download illustration-03.png</a><details><summary>Alt text</summary><p>Kubernetes failure translator</p></details></div></figcaption></figure>
+
+<h2 id="section-4-choosing-startup-readiness-and-liveness-probes">Choosing startup, readiness, and liveness probes</h2>
+<p>Here is a classic production disaster:</p>
+<p>Your application experiences a massive traffic spike. The database gets slow, so your app takes 8 seconds to respond to queries instead of 200ms.</p>
+<p>If you configured your <strong><code>livenessProbe</code></strong> incorrectly, Kubernetes will assume the application is dead and <strong>kill the container</strong>!</p>
+<p>Now, the remaining containers must absorb even more traffic, so they slow down too. Kubernetes kills them next.</p>
+<p><strong>You just triggered a self-inflicted Cascading Outage.</strong></p>
+<figure data-file="diagram-01.png" data-marker="FIGURE 4 PNG"><a href="../../assets/kubernetes-core-medium-article/diagram-01.png"><img alt="Choosing startup readiness and liveness probes (flow diagram). Shows Health Probes; LivenessProbe: 'Are you deadlocked?'\nAction on Failure: KILL &amp; RESTART; ReadinessProbe: 'Are you ready for traffic?'\nAction on Failure: TEMPORARILY REMOVE FROM SERVICE." loading="lazy" src="../../assets/kubernetes-core-medium-article/diagram-01.png"/></a><figcaption><p data-caption="">Figure 4. Choosing startup readiness and liveness probes (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-core-medium-article/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>Choosing startup readiness and liveness probes (flow diagram). Shows Health Probes; LivenessProbe: 'Are you deadlocked?'\nAction on Failure: KILL &amp; RESTART; ReadinessProbe: 'Are you ready for traffic?'\nAction on Failure: TEMPORARILY REMOVE FROM SERVICE.</p></details></div></figcaption></figure>
+
+<h3>When to use each probe</h3>
+<ul>
+<li><strong>Use <code>readinessProbe</code> to control traffic:</strong> If your app is busy warming up caches or database queries, readiness fails. Kubernetes stops sending traffic until it recovers—<strong>without killing the container!</strong></li>
+<li><strong>Use <code>livenessProbe</code> strictly for deadlocks:</strong> Only trigger a restart if a background thread is permanently frozen.</li>
+</ul>
+<h2 id="section-5-anatomy-of-a-workload-manifest">Anatomy of a workload manifest</h2>
+<p>Here is what production-grade Kubernetes YAML looks like:</p>
+<pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-api
+spec:
+  replicas: 3
+  strategy:
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0     # Guarantees ZERO downtime during rolling deploys!
+  template:
+    spec:
+      containers:
+        - name: app
+          image: my-registry.com/payment:v1.2
+          ports:
+            - containerPort: 8080
+
+          # Guaranteed Quality of Service (QoS)
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          # Probe configuration
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+            periodSeconds: 5
+
+          livenessProbe:
+            httpGet:
+              path: /live
+              port: 8080
+            periodSeconds: 10
+</code></pre>
+<h2 id="section-6-workload-operations-checklist">Workload operations checklist</h2>
+<ol>
+<li><strong>Never Deploy 1 Replica in Production:</strong> A single node drain or restart will take your service offline. Always run at least 3 replicas paired with a <strong>PodDisruptionBudget (PDB)</strong>.</li>
+<li><strong>Always Define Resource Requests and Limits:</strong> If you don't declare requests, the scheduler places pods blindly, leading to noisy neighbors starving critical services.</li>
+<li><strong>Run as Non-Root (<code>runAsNonRoot: true</code>):</strong> Never allow container processes to run with root UID 0 inside production clusters.</li>
+<li><strong>Use Topology Spread Constraints:</strong> Ensure your pods are distributed evenly across separate physical Availability Zones so a single cloud datacenter outage doesn't take down your app.</li>
+</ol>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>Kubernetes has a steep learning curve because it solves hard problems: distributed consensus, high availability, dynamic networking, and self-healing.</p>
+<p>Once the mental model clicks:</p>
+<ul>
+<li>Infrastructure becomes <strong>disposable</strong>.</li>
+<li>Deployments become <strong>predictable</strong>.</li>
+<li>You sleep peacefully through 3:00 AM hardware failures.</li>
+</ul>
+<p><em>What was the hardest Kubernetes concept for you to master? What error gives you the most headaches? Let me know in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

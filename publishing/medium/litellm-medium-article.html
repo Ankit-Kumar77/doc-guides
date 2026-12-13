@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LiteLLM in Practice: Routing, Fallbacks, and Budget Controls</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../LITELLM_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">LiteLLM in Practice: Routing, Fallbacks, and Budget Controls</h1>
+    <p class="lede" id="subtitle">Use an OpenAI-compatible gateway to route requests across model providers and apply access, budget, and cache policies.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-one-gateway-for-multiple-providers">One gateway for multiple providers</a></li><li><a href="#section-2-fallbacks-for-rate-limits-and-outages">Fallbacks for rate limits and outages</a></li><li><a href="#section-3-scoping-access-with-virtual-keys">Scoping access with virtual keys</a></li><li><a href="#section-4-caching-with-redis">Caching with Redis</a></li><li><a href="#section-5-running-litellm-proxy-locally">Running LiteLLM Proxy locally</a></li><li><a href="#section-6-ai-gateway-operations-checklist">AI gateway operations checklist</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/litellm-medium-article/cover.png"><img alt="LiteLLM — Requests through an AI gateway. Application client → LiteLLM proxy → Model providers." loading="lazy" src="../../assets/litellm-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/litellm-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>LiteLLM — Requests through an AI gateway. Application client → LiteLLM proxy → Model providers.</p></details></div></figcaption></figure>
+<p>It’s 2:00 PM on a Monday.</p>
+<p>An unexpected traffic spike pushes your application beyond its model provider’s rate limit.</p>
+<p>Then, every user in your application sees this dreaded error:</p>
+<blockquote>
+<p><strong><code>HTTP 429: Rate limit reached for default-gpt-4o. Please try again in 42 seconds.</code></strong></p>
+</blockquote>
+<p>Your app grinds to a halt. You scramble to switch your code to Claude 3.5 Sonnet or AWS Bedrock.</p>
+<p>Except you can't do it quickly.</p>
+<p>Anthropic uses a completely different API structure, Bedrock requires AWS SigV4 cryptographic request signing, and your backend engineers need three days to rewrite, test, and deploy the code.</p>
+<p><strong>Your multi-model architecture is broken.</strong></p>
+<p>In traditional software, we would never hardcode raw upstream vendor APIs directly into 50 microservices. We would put an <strong>API Gateway</strong> in the middle.</p>
+<p>Enter <strong>LiteLLM</strong>: the open-source, high-speed reverse proxy that standardizes over 100+ LLMs into a single, unified <strong>OpenAI-compatible endpoint</strong>.</p>
+<p>Here is how modern platform engineers use LiteLLM to eliminate rate limits, slash costs, and build bulletproof AI platforms.</p>
+<h2 id="section-1-one-gateway-for-multiple-providers">One gateway for multiple providers</h2>
+<p>Think of LiteLLM like traveling the world with a <strong>Universal Travel Adapter</strong>:</p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/litellm-medium-article/illustration-01.png"><img alt="The LiteLLM gateway mental model" loading="lazy" src="../../assets/litellm-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. The LiteLLM gateway mental model.</p><div class="image-meta"><a download="" href="../../assets/litellm-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>The LiteLLM gateway mental model</p></details></div></figcaption></figure>
+
+<p>Your applications don't need 15 different SDKs. They all use the standard <strong>OpenAI client library</strong> pointing to your internal gateway:</p>
+<pre><code class="language-python"># Every app in your company uses this standard format!
+client = OpenAI(
+    base_url="https://litellm.company.internal/v1",
+    api_key="sk-litellm-virtual-key"
+)
+</code></pre>
+<p>Whether you request <code>gpt-4o</code>, <code>claude-3-5-sonnet</code>, <code>mistral-large</code>, or a local <code>ollama</code> model, <strong>LiteLLM translates the inputs, normalizes streaming Server-Sent Events (SSE), and returns a standard OpenAI response.</strong></p>
+<h2 id="section-2-fallbacks-for-rate-limits-and-outages">Fallbacks for rate limits and outages</h2>
+<p>What happens when your primary provider throttles your account with a <code>429 Too Many Requests</code> or suffers an outage?</p>
+<p>With LiteLLM, you define a <strong>Fallback Chain</strong> in your configuration:</p>
+<pre><code class="language-yaml"># config.yaml
+router_settings:
+  routing_strategy: "latency-based-routing"
+  fallbacks:
+    - enterprise-model: ["claude-bedrock", "gpt-4o-azure"]
+</code></pre>
+<figure data-file="illustration-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/litellm-medium-article/illustration-02.png"><img alt="Fallbacks for rate limits and outages" loading="lazy" src="../../assets/litellm-medium-article/illustration-02.png"/></a><figcaption><p data-caption="">Figure 2. Fallbacks for rate limits and outages.</p><div class="image-meta"><a download="" href="../../assets/litellm-medium-article/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>Fallbacks for rate limits and outages</p></details></div></figcaption></figure>
+
+<p>If Anthropic direct is rate-limited, LiteLLM catches the error in milliseconds and immediately replays the request against AWS Bedrock or Azure OpenAI.</p>
+<p><strong>Your users never see a 429 error. Your application never drops a connection.</strong></p>
+<h2 id="section-3-scoping-access-with-virtual-keys">Scoping access with virtual keys</h2>
+<p>Giving developers or microservices your master OpenAI or Anthropic API key is a financial disaster waiting to happen.</p>
+<p>If a developer writes an unhandled <code>while</code> loop in an AI agent, they can burn through <strong>$5,000 in API credits overnight.</strong></p>
+<p>LiteLLM solves this with <strong>Virtual Keys</strong>:</p>
+<pre><code class="language-bash"># Generate a Virtual Key with a hard $50 monthly budget
+curl -X POST http://localhost:4000/key/generate \
+  -H "Authorization: Bearer master-secret-key" \
+  -d '{
+    "max_budget": 50.00,
+    "budget_duration": "30d",
+    "rpm_limit": 60,
+    "models": ["gpt-4o-mini"]
+  }'
+</code></pre>
+<ul>
+<li><strong>Hard Budget Caps:</strong> The moment that key spends $50.01, LiteLLM blocks further requests, protecting your company's credit card.</li>
+<li><strong>Rate Limits:</strong> Enforce Requests-Per-Minute (RPM) and Tokens-Per-Minute (TPM) per team.</li>
+<li><strong>Model Whitelists:</strong> Prevent junior developers from accidentally querying expensive reasoning models when a lightweight model is sufficient.</li>
+</ul>
+<h2 id="section-4-caching-with-redis">Caching with Redis</h2>
+<p>How many times a day do your users ask the exact same customer support question or process the exact same document?</p>
+<p>Every repeated prompt sent to OpenAI costs money and takes 1.5 seconds of latency.</p>
+<p>LiteLLM includes native <strong>Redis Caching</strong>:</p>
+<pre><code class="language-yaml">litellm_settings:
+  cache: true
+  cache_type: "redis"
+  cache_params:
+    url: "redis://default:secret@redis:6379/0"
+</code></pre>
+<p>When an identical prompt arrives:</p>
+<ol>
+<li>LiteLLM checks Redis.</li>
+<li>It returns the cached response in <strong>3 milliseconds</strong>.</li>
+<li>It bypasses upstream model providers completely.</li>
+</ol>
+<p><strong>Latency drops from 1,800ms to 3ms. Your token bill drops by 40%–60%.</strong></p>
+<h2 id="section-5-running-litellm-proxy-locally">Running LiteLLM Proxy locally</h2>
+<p>You can spin up your own enterprise AI gateway right now using Docker:</p>
+<pre><code class="language-bash"># 1. Run the LiteLLM container
+docker run \
+  -v $(pwd)/config.yaml:/app/config.yaml \
+  -e LITELLM_MASTER_KEY=sk-master-key-1234 \
+  -e OPENAI_API_KEY=your-real-openai-key \
+  -p 4000:4000 \
+  ghcr.io/berriai/litellm:main-v1.35.0 \
+  --config /app/config.yaml --port 4000
+</code></pre>
+<p>Now, query your local proxy using standard <code>curl</code> or the OpenAI Python library:</p>
+<pre><code class="language-bash">curl http://localhost:4000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer sk-master-key-1234" \
+  -d '{
+    "model": "gpt-4o",
+    "messages": [{"role": "user", "content": "Why is LiteLLM awesome?"}]
+  }'
+</code></pre>
+<h2 id="section-6-ai-gateway-operations-checklist">AI gateway operations checklist</h2>
+<ol>
+<li><strong>Always Configure Fallback Groups:</strong> Never rely on a single model endpoint. Always pair OpenAI with Anthropic or AWS Bedrock for business-critical features.</li>
+<li><strong>Never Run Without a Dead-Man Budget Cap:</strong> Every virtual key must have an explicit <code>max_budget</code>. Unbounded keys are an invitation to cloud bill disasters.</li>
+<li><strong>Use Presidio PII Masking at the Edge:</strong> Enable LiteLLM's built-in Presidio hooks to scrub customer credit cards and emails before prompts leave your VPC.</li>
+<li><strong>Deploy Behind a Load Balancer:</strong> The LiteLLM Proxy is completely stateless. Run 3+ replicas behind an AWS NLB or Kubernetes Ingress to achieve high-availability scale.</li>
+</ol>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>The AI landscape is moving too fast to tightly couple your code to individual model vendors.</p>
+<p>When you put LiteLLM at your edge:</p>
+<ul>
+<li>You gain <strong>multi-cloud vendor independence</strong>.</li>
+<li>You eliminate <strong>429 rate limit outages</strong>.</li>
+<li>You control <strong>enterprise spend and security</strong> from a single control plane.</li>
+</ul>
+<p><em>What’s your current multi-model strategy? Have you been hit by LLM rate limits in production? Let’s chat in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

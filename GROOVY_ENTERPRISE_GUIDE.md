@@ -1,144 +1,70 @@
-# Apache Groovy — Architecture, JVM Internals, DSL Design, Metaprogramming & Enterprise DevOps Engineering
+# Apache Groovy Enterprise Guide
 
-> **Document Metadata**
-> - **Author:** Principal Site Reliability Engineer (SRE) & JVM Platform Architect
-> - **Target Audience:** Platform Engineers, SREs, Java/JVM Developers, Pipeline Engineers, Automation Architects
-> - **Status:** Approved / Enterprise Production Standard
-> - **Target Engine:** Apache Groovy v4.0+ (LTS / JVM 17+)
-> - **Confluence Space:** Infrastructure Architecture / Platform Engineering / JVM Automation
+- **Audience** — Platform Engineers, SREs, Java/JVM Developers, Pipeline Engineers, Automation Architects
+- **Target Engine** — Apache Groovy v4.0+ (LTS / JVM 17+)
+- **Suggested Confluence location** — Infrastructure Architecture / Platform Engineering / JVM Automation
 
----
-
-## Executive Summary & Document Map
+## Executive summary
 
 Apache Groovy is an agile, dynamic, and optionally typed language for the Java Virtual Machine (JVM). As the foundational syntax behind **Gradle build automation**, **Jenkins Pipelines**, and modern JVM domain-specific languages (DSLs), Groovy combines the concise developer ergonomics of Python and Ruby with the raw performance and massive enterprise ecosystem of Java.
 
-```
-       +---------------------------------------------------------------------------------+
-       |                                   DOCUMENT MAP                                  |
-       +---------------------------------------------------------------------------------+
-       | 1. Executive Overview & Problem        | 11. Java Interop: POJOs vs. POGOs      |
-       | 2. Architecture & JVM Internals (MOP)  | 12. Enterprise DSL Design Patterns     |
-       | 3. Idiomatic Syntax & Modern Operators | 13. Groovy in Jenkins: CPS & @NonCPS   |
-       | 4. Collections & Functional Pipelines  | 14. Script Security & Sandbox Hardening|
-       | 5. Closures Deep Dive & Delegation     | 15. Testing with the Spock Framework   |
-       | 6. Metaprogramming & Dynamic Dispatch  | 16. Troubleshooting & Incident Runbook |
-       | 7. Compile-Time AST Transformations    | 17. Performance & @CompileStatic Tuning|
-       | 8. Scripting, @Grab & CLI Automation   | 18. Comparison: Groovy vs Python/Kotlin|
-       | 9. Complete Production Script Breakdown| 19. Common Mistakes & Anti-Patterns    |
-       | 10. Hands-On Implementation Lab (Docker)| 20. SRE Production Readiness Checklist |
-       +---------------------------------------------------------------------------------+
-```
-
----
-
-# 1. Executive Overview
+## 1. Executive Overview
 
 ### The JVM Verbosity & Tooling Dilemma
+
 For decades, Java has dominated enterprise backend systems due to memory safety, multi-threading, and rock-solid JVM performance. However, utilizing standard Java for CI/CD scripting, configuration management, and rapid infrastructure automation introduces severe friction:
+
 1. **Extreme Boilerplate:** Simple tasks like reading a file, parsing JSON, or querying an HTTP API require dozens of lines of imports, try-catch blocks, and POJO declarations.
 2. **Slow Feedback Loops:** Standard Java requires manual compilation (`javac`), packaging (`jar`), and execution cycles, making ad-hoc scripting impractical.
 3. **Complex DSL Creation:** Building readable declarative configuration interfaces (such as Jenkins Pipelines or Gradle build scripts) is nearly impossible within Java’s rigid syntactic constraints.
 
-```mermaid
-flowchart TD
-    subgraph JavaVerbosity ["The Traditional Java Boilerplate Dilemma"]
-        CodeJava["30 Lines of Java\n(Getters, Setters, Try/Catch, Stream Collectors)"]
-        CompJava["Manual Compilation (javac)"] --> Jar["Package JAR"] --> RunJava["Execute on JVM"]
-    end
+![The JVM Verbosity & Tooling Dilemma (flow diagram). Shows The Traditional Java Boilerplate Dilemma; 30 Lines of Java\n(Getters, Setters, Try/Catch, Stream Collectors); Manual Compilation (javac); Package JAR.](assets/groovy-enterprise-guide/diagram-01.png)
 
-    subgraph GroovyAgility ["The Apache Groovy Solution (Dynamic + Compiled JVM)"]
-        CodeGroovy["3 Lines of Expressive Groovy\n(Groovy Truth, Closures, JSONSlurper, @Grab)"]
-        RunGroovy["Instant Script Execution or Bytecode Compile (@CompileStatic)"]
-        JVM["Standard Java Virtual Machine (HotSpot / GraalVM)"]
-
-        CodeGroovy --> RunGroovy --> JVM
-        RunJava --> JVM
-    end
-
-    classDef bad fill:#b71c1c,stroke:#e53935,stroke-width:2px,color:#fff;
-    classDef good fill:#0d47a1,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    class JavaVerbosity bad;
-    class GroovyAgility good;
-```
+*Figure 1. The JVM Verbosity & Tooling Dilemma (flow diagram).*
 
 ### Core Problems Solved by Apache Groovy
+
 - **Seamless 100% Java Interoperability:** Groovy compiles directly to standard Java bytecode (`.class`). Any Java library can be imported without bridges or wrapper layers.
 - **Dynamic & Static Flexibility:** Write expressive dynamic scripts for rapid automation, or apply `@CompileStatic` for high-performance, type-checked execution matching raw Java speed.
 - **First-Class DSL Engine:** Powers industry standards like Gradle, Jenkins Pipeline DSL, and the Spock testing framework.
 - **Zero-Ceremony Automation:** Ingests dependencies on the fly using `@Grab` without configuring Maven or Gradle build files.
 
----
-
-# 2. Architecture & JVM Internals
+## 2. Architecture & JVM Internals
 
 How does Groovy execute on the standard Java Virtual Machine?
 
-```mermaid
-flowchart TD
-    subgraph Source ["Groovy Source"]
-        Script["Automation.groovy"]
-    end
+![Architecture & JVM Internals (flow diagram). Shows Groovy Source; Automation.groovy; Groovy Compiler (groovyc); ANTLR Parser.](assets/groovy-enterprise-guide/diagram-02.png)
 
-    subgraph CompilerEngine ["Groovy Compiler (groovyc)"]
-        Parser["ANTLR Parser"]
-        AST["Abstract Syntax Tree (AST)"]
-        Transforms["AST Transformations\n(@CompileStatic, @Canonical, @Delegate)"]
-        BytecodeGen["Bytecode Generator"]
-
-        Parser --> AST --> Transforms --> BytecodeGen
-    end
-
-    subgraph RuntimeModel ["JVM Execution Tier"]
-        DynamicPath["Dynamic Path: Meta Object Protocol (MOP) &\nCallSite Array Dispatch"]
-        StaticPath["Static Path: Direct JVM invokevirtual / invokespecial"]
-        HotSpot["JVM HotSpot Execution Engine"]
-
-        BytecodeGen -->|Dynamic Default| DynamicPath --> HotSpot
-        BytecodeGen -->|With @CompileStatic| StaticPath --> HotSpot
-    end
-
-    Script --> Parser
-
-    classDef src fill:#1a237e,stroke:#3949ab,stroke-width:2px,color:#fff;
-    classDef comp fill:#0d47a1,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    classDef jvm fill:#004d40,stroke:#00796b,stroke-width:2px,color:#fff;
-    class Source src;
-    class CompilerEngine comp;
-    class RuntimeModel jvm;
-```
+*Figure 2. Architecture & JVM Internals (flow diagram).*
 
 ### 1. The Meta Object Protocol (MOP)
+
 When running dynamically, Groovy does not execute direct JVM method calls. Instead, calls pass through the **MetaClass**:
+
 - Every Groovy object implements `GroovyObject`, which exposes `invokeMethod(name, args)`, `getProperty(name)`, and `setProperty(name, val)`.
 - If a method does not exist at runtime, Groovy triggers `methodMissing()`, allowing runtime metaprogramming and dynamic DSL synthesis.
 
 ### 2. InvokeDynamic (Indy)
+
 Since Groovy 2.0+ (and default in modern Groovy 4+), Groovy leverages the JVM's native `invokedynamic` bytecode instruction (JSR 292), allowing the JIT compiler to inline dynamic call sites and reach near-native execution speed.
 
----
-
-# 3. Idiomatic Syntax & Modern Operators
+## 3. Idiomatic Syntax & Modern Operators
 
 Groovy removes syntactic noise while adding powerful operators for platform engineers:
 
-```
-+-------------------------------------------------------------------------------------------------------+
-|                                    IDIOMATIC GROOVY OPERATORS MATRIX                                  |
-+---------------------+-------------------+-------------------------------------------------------------+
-| OPERATOR            | SYNTAX            | OPERATIONAL VALUE                                           |
-+---------------------+-------------------+-------------------------------------------------------------+
-| **Safe Navigation** | `user?.profile?.id`| Eliminates nested `if (user != null)` checks; returns null. |
-| **Elvis Operator**  | `timeout ?: 30`   | Fallback assignment if the left side evaluates to false.    |
-| **Spaceship**       | `a <=> b`         | Three-way comparison returning -1, 0, or 1.                 |
-| **Spread Operator** | `servers*.name`   | Extracts a property across all collection elements in one line.|
-| **Regex Matcher**   | `=~` and `==~`    | `=~` creates Matcher; `==~` returns exact boolean match.    |
-| **GString**         | `"${var}"`        | Rich string interpolation with embedded code evaluation.   |
-+---------------------+-------------------+-------------------------------------------------------------+
-```
+| OPERATOR | SYNTAX | OPERATIONAL VALUE |
+| --- | --- | --- |
+| **Safe Navigation** | `user?.profile?.id` | Eliminates nested `if (user != null)` checks; returns null. |
+| **Elvis Operator** | `timeout ?: 30` | Fallback assignment if the left side evaluates to false. |
+| **Spaceship** | `a <=> b` | Three-way comparison returning -1, 0, or 1. |
+| **Spread Operator** | `servers*.name` | Extracts a property across all collection elements in one line. |
+| **Regex Matcher** | `=~` and `==~` | `=~` creates Matcher; `==~` returns exact boolean match. |
+| **GString** | `"${var}"` | Rich string interpolation with embedded code evaluation. |
 
 ### Groovy Truth Explained
+
 In Groovy, conditional evaluations (`if (val)`) evaluate to `false` if:
+
 - References are `null`.
 - Booleans are `false`.
 - Strings are empty (`""`).
@@ -147,9 +73,7 @@ In Groovy, conditional evaluations (`if (val)`) evaluate to `false` if:
 - Matchers fail to find patterns.
 *Everything else evaluates to `true`!*
 
----
-
-# 4. Collections & Functional Data Manipulation
+## 4. Collections & Functional Data Manipulation
 
 Groovy treats Lists and Maps as first-class citizens with built-in functional pipelines:
 
@@ -175,9 +99,7 @@ def totalWorkerRAM = workerNodes.collect { memoryAllocation[it] }.inject(0) { su
 println "Worker Nodes: ${upperWorkers} | Total RAM: ${totalWorkerRAM} MB"
 ```
 
----
-
-# 5. Closures Deep Dive: The Heart of Groovy
+## 5. Closures Deep Dive: The Heart of Groovy
 
 A **Closure** is an open, anonymous, code block that can accept arguments, return values, and be assigned to variables or passed as parameters.
 
@@ -191,21 +113,16 @@ assert [1, 2, 3, 4].collect(square) == [1, 4, 9, 16]
 ```
 
 ### Closure Delegation Strategies (The Foundation of DSLs)
+
 Every Closure possesses three scopes:
+
 - **`this`:** The enclosing class where the closure was defined.
 - **`owner`:** The enclosing object (class or outer closure).
 - **`delegate`:** A third-party target object that resolves method/property calls.
 
-```mermaid
-flowchart LR
-    ClosureCall["Closure executes: 'server(port: 8080)'"] --> Strategy{Resolve Strategy?}
-    Strategy -->|DELEGATE_FIRST| Delegate["Target Delegate Object (e.g., ServerConfig POJO)"]
-    Delegate -->|Found| Exec["Configured Successfully"]
-    Delegate -->|Not Found| Owner["Falls back to Owner Context"]
+![Closure Delegation Strategies (The Foundation of DSLs) (flow diagram). Shows Closure executes: 'server(port: 8080)'; Target Delegate Object (e.g., ServerConfig POJO); Configured Successfully; Falls back to Owner Context.](assets/groovy-enterprise-guide/diagram-03.png)
 
-    classDef strat fill:#0d47a1,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    class ClosureCall,Strategy,Delegate,Owner,Exec strat;
-```
+*Figure 3. Closure Delegation Strategies (The Foundation of DSLs) (flow diagram).*
 
 ```groovy
 class ServerConfig {
@@ -229,9 +146,7 @@ def config = configureServer {
 assert config.port == 8443
 ```
 
----
-
-# 6. Metaprogramming & Dynamic Dispatch
+## 6. Metaprogramming & Dynamic Dispatch
 
 Groovy allows developers to inject, modify, or intercept methods on any class at runtime using the `ExpandoMetaClass`:
 
@@ -258,30 +173,17 @@ def runner = new DynamicCommandRunner()
 def hostname = runner.hostname() // Dynamically invokes local hostname binary!
 ```
 
----
-
-# 7. Compile-Time AST Transformations
+## 7. Compile-Time AST Transformations
 
 AST Transformations execute during compilation, modifying the abstract syntax tree before bytecode is written. This eliminates boilerplate while avoiding runtime reflection overhead:
 
-```
-+-------------------------------------------------------------------------------------------------------+
-|                                  ESSENTIAL GROOVY AST TRANSFORMATIONS                                 |
-+---------------------+---------------------------------------+-----------------------------------------+
-| ANNOTATION          | ACTION GENERATED AT COMPILE TIME      | EQUIVALENT BOILERPLATE ELIMINATED       |
-+---------------------+---------------------------------------+-----------------------------------------+
-| `@CompileStatic`    | Enforces strict static type checking  | Eliminates MOP dynamic overhead; gives  |
-|                     | and generates direct Java bytecode.   | raw 10x-20x Java speed.                 |
-| `@Canonical`        | Generates constructors, getters/setters| Eliminates 50+ lines of POJO code.      |
-|                     | `toString()`, `equals()`, `hashCode()`.|                                         |
-| `@Immutable`        | Creates thread-safe, immutable value  | Final fields, defensive cloning on read.|
-|                     | objects.                              |                                         |
-| `@Delegate`         | Implements the Gang-of-Four Decorator | Auto-forwards all interface methods to  |
-|                     | / Adapter pattern automatically.      | an internal delegate field.             |
-| `@Singleton`        | Implements thread-safe singleton pattern| Enforces private constructor and static |
-|                     | with lazy initialization.             | `getInstance()`.                        |
-+---------------------+---------------------------------------+-----------------------------------------+
-```
+| ANNOTATION | ACTION GENERATED AT COMPILE TIME | EQUIVALENT BOILERPLATE ELIMINATED |
+| --- | --- | --- |
+| `@CompileStatic` | Enforces strict static type checking and generates direct Java bytecode. | Eliminates MOP dynamic overhead; gives raw 10x-20x Java speed. |
+| `@Canonical` | Generates constructors, getters/setters `toString()`, `equals()`, `hashCode()`. | Eliminates 50+ lines of POJO code. |
+| `@Immutable` | Creates thread-safe, immutable value objects. | Final fields, defensive cloning on read. |
+| `@Delegate` | Implements the Gang-of-Four Decorator / Adapter pattern automatically. | Auto-forwards all interface methods to an internal delegate field. |
+| `@Singleton` | Implements thread-safe singleton pattern with lazy initialization. | Enforces private constructor and static `getInstance()`. |
 
 ```groovy
 import groovy.transform.Canonical
@@ -297,13 +199,12 @@ def db = new DatabaseCluster("production-pg", 5432, true)
 println db // Output: DatabaseCluster(production-pg, 5432, true)
 ```
 
----
-
-# 8. Scripting, `@Grab` & CLI Automation
+## 8. Scripting, `@Grab` & CLI Automation
 
 Groovy scripts can act as standalone executable binaries without requiring Maven, Gradle, or build setups.
 
 ### Dynamic Dependency Ingestion via `@Grab`
+
 The `@Grab` annotation downloads external libraries from Maven Central directly into the local cache at runtime:
 
 ```groovy
@@ -319,9 +220,7 @@ def response = client.newCall(request).execute()
 println "GitHub Zen of the Day: ${response.body().string()}"
 ```
 
----
-
-# 9. Complete Production Groovy Automation Script
+## 9. Complete Production Groovy Automation Script
 
 Below is a production-hardened DevOps script demonstrating command-line parsing, REST API querying, structured JSON parsing, and graceful error handling.
 
@@ -379,9 +278,7 @@ class ProductionHealthChecker {
 }
 ```
 
----
-
-# 10. Hands-On Implementation Lab
+## 10. Hands-On Implementation Lab
 
 Test Groovy compiling and standalone scripting locally using Docker.
 
@@ -417,9 +314,7 @@ class SRELab {
 docker run --rm -v $(pwd):/home/groovy/workspace groovy:4.0-jdk17-alpine lab_script.groovy
 ```
 
----
-
-# 11. Java Interoperability: POJOs vs. POGOs
+## 11. Java Interoperability: POJOs vs. POGOs
 
 - **Plain Old Java Object (POJO):** Demands private variables, explicit constructors, getters, setters, `equals`, and `hashCode`.
 - **Plain Old Groovy Object (POGO):** Clean, property-based declarations.
@@ -437,9 +332,7 @@ def target = new MicroserviceTarget(host: "api.company.internal", port: 443)
 println target.host // Calls getHost() implicitly!
 ```
 
----
-
-# 12. Enterprise DSL Design Patterns
+## 12. Enterprise DSL Design Patterns
 
 Groovy’s support for **Command Chaining** (omitting parentheses and dots) allows engineers to write DSLs that read like plain English:
 
@@ -451,34 +344,18 @@ email to "sre-team@company.com" subject "Production Outage" sendNow()
 // email(to("sre-team@company.com")).subject("Production Outage").sendNow()
 ```
 
----
+## 13. Groovy in Jenkins: CPS & `@NonCPS`
 
-# 13. Groovy in Jenkins: CPS & `@NonCPS`
-
-Jenkins Pipelines execute inside a specialized engine called **Continuation Passing Style (CPS)**. 
+Jenkins Pipelines execute inside a specialized engine called **Continuation Passing Style (CPS)**.
 
 CPS rewrites Groovy code so that execution state can be serialized to disk at every step, allowing the controller to pause or survive reboots without losing state.
 
-```mermaid
-flowchart TD
-    subgraph CPSEngine ["Jenkins CPS Execution Engine"]
-        Code["Pipeline Groovy Code"] --> AST_Transform["CPS AST Transformation"]
-        AST_Transform --> State["State Serialized to Disk (Checkpoints)"]
-        State --> Resume["Can Pause & Resume across Reboots"]
-    end
+![Groovy in Jenkins CPS & @NonCPS (flow diagram). Shows Jenkins CPS Execution Engine; Pipeline Groovy Code; CPS AST Transformation; State Serialized to Disk (Checkpoints).](assets/groovy-enterprise-guide/diagram-04.png)
 
-    subgraph Trap ["The CPS Trap: NotSerializableException"]
-        Complex["Regex Matchers / Non-Serializable Objects"] --> Crash["💥 NotSerializableException Crash"]
-        Fix["Annotate Method with @NonCPS"] --> NormalJVM["Runs as Standard Non-Paused JVM Bytecode"]
-    end
-
-    classDef cps fill:#1a237e,stroke:#3949ab,stroke-width:2px,color:#fff;
-    classDef trap fill:#b71c1c,stroke:#e53935,stroke-width:2px,color:#fff;
-    class CPSEngine cps;
-    class Trap trap;
-```
+*Figure 4. Groovy in Jenkins CPS & @NonCPS (flow diagram).*
 
 ### The SRE Fix: When to use `@NonCPS`
+
 Annotate any method that performs string parsing, non-pipeline data manipulation, or regex matching with `@NonCPS`:
 ```groovy
 @NonCPS
@@ -488,26 +365,15 @@ List<String> extractServiceNames(String logOutput) {
 }
 ```
 
----
-
-# 14. Script Security & Sandbox Hardening
+## 14. Script Security & Sandbox Hardening
 
 When running user-submitted Groovy scripts in multi-tenant environments (e.g., Jenkins or SaaS platforms), untrusted scripts must run inside the **Groovy Sandbox**:
 
-```mermaid
-flowchart TD
-    UserScript["User-Submitted Groovy Script"] --> Interceptor["Groovy Sandboxing AST Interceptor"]
-    Interceptor --> Check{Calls Whitelisted API?}
-    Check -->|Allowed (String/Math/Collection)| Exec["Execute Task"]
-    Check -->|Blocked (System.exit / File Delete / Reflection)| Reject["SecurityException: Rejected by Sandbox Gate"]
+![Script Security & Sandbox Hardening (flow diagram). Shows User-Submitted Groovy Script; Groovy Sandboxing AST Interceptor; Execute Task; SecurityException: Rejected by Sandbox Gate.](assets/groovy-enterprise-guide/diagram-05.png)
 
-    classDef sec fill:#b71c1c,stroke:#e53935,stroke-width:2px,color:#fff;
-    class UserScript,Interceptor,Check,Reject sec;
-```
+*Figure 5. Script Security & Sandbox Hardening (flow diagram).*
 
----
-
-# 15. Testing with the Spock Framework
+## 15. Testing with the Spock Framework
 
 **Spock** is the industry-standard BDD (Behavior-Driven Development) testing framework for Groovy and Java. It replaces JUnit with clean, human-readable specifications:
 
@@ -538,28 +404,13 @@ class RateLimiterSpec extends Specification {
 }
 ```
 
----
+## 16. Troubleshooting & Incident Response Runbook
 
-# 16. Troubleshooting & Incident Response Runbook
+![Troubleshooting & Incident Response Runbook (flow diagram). Shows Groovy Runtime Incident; Fix: Check typo in method name or inspect dynamic metaClass injections; Fix: Add @NonCPS to method; avoid storing XML/Regex matchers in variables; Fix: Annotate performance-critical classes with @CompileStatic.](assets/groovy-enterprise-guide/diagram-06.png)
 
-```mermaid
-flowchart TD
-    Err["Groovy Runtime Incident"] --> Type{Error Category?}
+*Figure 6. Troubleshooting & Incident Response Runbook (flow diagram).*
 
-    Type -->|MISSINGMETHODEXCEPTION| MOP["Fix: Check typo in method name or inspect dynamic metaClass injections"]
-    Type -->|NOTSERIALIZABLEEXCEPTION| CPS["Fix: Add @NonCPS to method; avoid storing XML/Regex matchers in variables"]
-    Type -->|SLOW EXECUTION / HIGH CPU| Perf["Fix: Annotate performance-critical classes with @CompileStatic"]
-    Type -->|GRAPE DEPENDENCY RESOLUTION| Grape["Fix: Clear local Ivy cache (~/.groovy/grapes)"]
-
-    classDef root fill:#b71c1c,stroke:#e53935,stroke-width:2px,color:#fff;
-    classDef diag fill:#0d47a1,stroke:#1e88e5,stroke-width:2px,color:#fff;
-    class Err root;
-    class MOP,CPS,Perf,Grape diag;
-```
-
----
-
-# 17. Performance & `@CompileStatic` Tuning
+## 17. Performance & `@CompileStatic` Tuning
 
 While Groovy's dynamic dispatch provides maximum agility, it introduces a CPU tax due to reflection and call-site checks.
 
@@ -580,27 +431,17 @@ class MetricCalculator {
 ```
 *Applying `@CompileStatic` instructs `groovyc` to bypass the MOP entirely, generating raw Java bytecode that executes at identical speeds to hand-tuned Java.*
 
----
+## 18. Architectural Comparison: Groovy vs. Python vs. Kotlin
 
-# 18. Architectural Comparison: Groovy vs. Python vs. Kotlin
+| ATTRIBUTE | APACHE GROOVY | PYTHON | KOTLIN |
+| --- | --- | --- | --- |
+| Runtime | **JVM (100% Java Interop)** | CPython / Native Interpreter | **JVM / Native** |
+| Typing | Dynamic OR Static Optional | Dynamic with Type Hints | Strictly Static |
+| CI/CD Standard | **Universal (Jenkins/Gradle)** | GitHub Actions scripts | Android / Gradle KTS |
+| Dependency Grab | Built-in `@Grab` | `pip` / Virtualenv required | Gradle / Maven |
+| DSL Design | **Best in Class** | Moderate | Excellent |
 
-```
-+-------------------------------------------------------------------------------------------------------+
-|                                  MODERN AUTOMATION LANGUAGE MATRIX                                    |
-+---------------------+-----------------------------+-----------------------------+---------------------+
-| ATTRIBUTE           | APACHE GROOVY               | PYTHON                      | KOTLIN              |
-+---------------------+-----------------------------+-----------------------------+---------------------+
-| Runtime             | **JVM (100% Java Interop)** | CPython / Native Interpreter| **JVM / Native**    |
-| Typing              | Dynamic OR Static Optional  | Dynamic with Type Hints     | Strictly Static     |
-| CI/CD Standard      | **Universal (Jenkins/Gradle)**| GitHub Actions scripts    | Android / Gradle KTS|
-| Dependency Grab     | Built-in `@Grab`            | `pip` / Virtualenv required | Gradle / Maven      |
-| DSL Design          | **Best in Class**           | Moderate                    | Excellent           |
-+---------------------+-----------------------------+-----------------------------+---------------------+
-```
-
----
-
-# 19. Common Mistakes & Anti-Patterns
+## 19. Common Mistakes & Anti-Patterns
 
 | Anti-Pattern | Operational Risk | Architectural Fix |
 | :--- | :--- | :--- |
@@ -609,28 +450,23 @@ class MetricCalculator {
 | **Running Hot Loops Dynamically** | Unnecessary dynamic dispatch slows mathematical calculations by 10x. | Apply `@CompileStatic` to performance-sensitive classes. |
 | **Ignoring the Safe Navigation Operator** | Code riddled with `NullPointerException` crashes. | Use `user?.account?.id` instead of manual nested null checks. |
 
----
-
-# 20. SRE Production Readiness Checklist
+## 20. SRE Production Readiness Checklist
 
 Before rolling Groovy automation or Shared Library scripts into enterprise production:
 
-```
-+----------------------------------------------------------------------------------------------------+
-|                               SRE GROOVY PRODUCTION READINESS GATE                                 |
-+----------------------------------------------------------------------------------------------------+
-```
-
 ### 1. Code Quality & Typing
+
 - [ ] Performance-critical paths and data-crunching methods declare `@CompileStatic`.
 - [ ] Safe navigation operators (`?.`) protect against unexpected `NullPointerException` crashes.
 - [ ] Groovy Truth evaluations are validated to prevent false negatives on empty collections (`[]`).
 
 ### 2. Jenkins & Pipeline Hygiene
+
 - [ ] Complex string, JSON, or regex parsing methods inside Shared Libraries declare `@NonCPS`.
 - [ ] Scripts intended for multi-tenant controllers run cleanly inside the Groovy Sandbox.
 - [ ] Pipeline methods avoid storing un-serializable objects (Streams, Sockets, Matchers) across steps.
 
 ### 3. Testing & CI Verification
+
 - [ ] Unit test specifications are implemented using the **Spock Framework** with data-driven `@Unroll` tables.
 - [ ] External dependencies declared via `@Grab` specify locked, explicit version tags.

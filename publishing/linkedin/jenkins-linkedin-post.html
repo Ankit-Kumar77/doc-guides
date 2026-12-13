@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jenkins LinkedIn drafts</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#linkedin">LinkedIn drafts</a><a href="../../JENKINS_LINKEDIN_POST.md">Markdown source</a></div></header>
+  <main>
+    <h1>Jenkins LinkedIn drafts</h1>
+    <p class="lede">Choose a draft and replace the Medium URL placeholder before posting.</p>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    
+    <section class="pane">
+      <h2>Discussion opener</h2>
+      <div class="toolbar"><button type="button" data-copy="post-1" class="primary">Copy post</button></div>
+      <pre class="linkedin-copy" id="post-1">Every engineering team has one:
+
+The &quot;Snowflake&quot; Jenkins Server.
+
+It’s that lonely server set up five years ago by an engineer who left the company. It has 120 plugins installed through manual Web UI clicking. Nobody dares to restart it, and nobody dares to click &quot;Update Plugins&quot; because last time, production builds broke for two days.
+
+Worse, builds run directly on the controller until the JVM runs out of heap memory and crashes with OOMKilled.
+
+Jenkins isn&#x27;t outdated—unmanaged, snowflake Jenkins is outdated.
+
+When built with modern cloud-native standards, Jenkins is an absolute powerhouse.
+
+I wrote a practical guide on Medium breaking down how to modernize Jenkins for enterprise teams:
+
+• The Control Tower Model: Why setting controller executors to ZERO eliminates JVM crashes
+• Ephemeral Kubernetes Agents: Spawning dynamic build pods on-demand that vanish upon completion
+• Jenkins Shared Libraries (JSL): How to collapse 350-line messy Jenkinsfile scripts into clean 5-line calls
+• JCasC: Defining your entire controller (plugins, RBAC, cloud configs) in a single version-controlled YAML file
+• Rootless Container Builds: Replacing dangerous Docker-in-Docker with Kaniko
+
+Whether you&#x27;re maintaining an enterprise setup or modernizing legacy pipelines, check it out here:
+
+[Paste Medium article URL]
+
+What’s your take: Are you running Jenkins with ephemeral Kubernetes agents, or have you migrated to GitHub Actions / GitLab CI? Let&#x27;s discuss below!
+
+#Jenkins #DevOps #CI_CD #Kubernetes #SRE</pre>
+    </section>
+    <section class="pane">
+      <h2>Technical walkthrough</h2>
+      <div class="toolbar"><button type="button" data-copy="post-2" class="primary">Copy post</button></div>
+      <pre class="linkedin-copy" id="post-2">The single biggest maintenance nightmare in enterprise CI/CD:
+
+Copy-Pasting 300-line Jenkinsfile scripts across 100 repositories.
+
+What happens when your security scanner changes or your Docker registry rotates?
+You have to open 100 Pull Requests, wait for 100 reviews, and hope nobody made a typo.
+
+The architectural solution? Jenkins Shared Libraries (JSL).
+
+With a shared library, the application team&#x27;s pipeline collapses into this:
+
+@Library(&#x27;enterprise-shared-library@v2.0&#x27;) _
+
+standardMicroservicePipeline {
+    appName    = &#x27;billing-service&#x27;
+    language   = &#x27;java&#x27;
+    sonarQube  = true
+}
+
+That’s it. Five lines.
+
+The application declares what it is building; your central platform library governs how it gets built, tested, scanned, and deployed.
+
+To help teams master modern Jenkins, I wrote a comprehensive breakdown on Medium covering:
+
+ How to structure vars/, src/, and resources/ in a shared library
+ Why @NonCPS prevents pipeline serialization crashes
+ How to rebuild your entire Jenkins controller in 60 seconds using JCasC
+ Rootless container packaging with Kaniko
+
+Read the full guide here: [Paste Medium article URL]
+
+If this helps your team eliminate pipeline duplication, give it a clap  and share it with your network!
+
+#DevOpsCommunity #CICD #JenkinsPipeline #SoftwareArchitecture #ContinuousIntegration</pre>
+    </section>
+    <section class="pane">
+      <h2>Short post</h2>
+      <div class="toolbar"><button type="button" data-copy="post-3" class="primary">Copy post</button></div>
+      <pre class="linkedin-copy" id="post-3">Stop managing Jenkins through manual web console clicks.
+
+Snowflake Jenkins = plugin dependency hell, JVM memory crashes, and un-reproducible controllers.
+
+Modern Enterprise Jenkins gives you:
+ Ephemeral build agents in Kubernetes (pods spin up and die per build)
+ 100% automated controller provisioning via JCasC (jenkins.yaml)
+ DRY pipelines using centralized Jenkins Shared Libraries
+ Rootless, secure container builds via Kaniko
+
+I wrote a 6-minute read on Medium explaining how modern Jenkins operates at scale:
+
+[Paste Medium article URL]
+
+What’s the worst legacy Jenkins plugin disaster you’ve ever had to untangle? Drop your horror stories below!
+
+#CloudNative #Jenkins #DevOps #SRE #OpenSource</pre>
+    </section>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

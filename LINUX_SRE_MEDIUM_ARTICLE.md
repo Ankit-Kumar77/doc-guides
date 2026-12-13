@@ -1,16 +1,17 @@
-# The 60-Second Linux Triage: How Principal SREs Debug Production Outages
+# The 60-Second Linux Triage: A Practical Guide for SREs
 
-### Why high load average doesn't always mean high CPU, how to catch phantom deleted files, and the 10 commands to run when production goes down.
+*Use load averages, filesystem checks, and a short command sequence to narrow down production failures.*
 
----
+![Linux incident triage — Identify the bottleneck. CPU and load → Memory pressure → Disk I/O.](assets/linux-sre-medium-article/cover.png)
 
 It’s 3:15 AM. Your phone rings with a PagerDuty alert:
 
 > **CRITICAL: Production API Node unresponsive. Response time > 10,000ms.**
 
-You SSH into the box. Your adrenaline is pumping. 
+You SSH into the box. Your adrenaline is pumping.
 
 Junior engineers often panic and do one of two things:
+
 1. They blindly run `sudo systemctl restart everything` (which wipes out the in-memory core dump and destroys forensic evidence).
 2. Or they type `top`, stare blankly at numbers dancing across the terminal, and start guessing.
 
@@ -20,9 +21,7 @@ They treat the Linux operating system like a medical patient in an emergency roo
 
 Here is the exact mental model and command toolkit you need to triage Linux like a Principal SRE.
 
----
-
-## 1. The Mystery of Load Average: Why Load Is 25 on a 4-Core CPU
+## Interpreting load average
 
 You type `uptime` and see this:
 ```
@@ -34,21 +33,15 @@ You open `top`, and to your shock, **CPU utilization is only 8%**.
 
 What is happening?
 
-```
-+-------------------------------------------------------------------------+
-|                    THE LINUX LOAD AVERAGE FORMULA                       |
-+-------------------------------------------------------------------------+
-  Load = Processes in 'R' (Running on CPU) 
-       + Processes in 'D' (Uninterruptible Sleep waiting on Disk / NFS)
-```
+![The Linux load average formula](assets/linux-sre-medium-article/illustration-01.png)
+
+*Figure 1. The Linux load average formula.*
 
 In Linux, **Load Average does NOT just measure CPU**. It also counts processes in the **Uninterruptible Sleep (`D`) state**—usually threads blocked waiting on slow NVMe disk I/O, corrupted network storage (NFS), or lock contention.
 
 If your load is 25 but CPU is 8%, **stop debugging your code**. Your storage subsystem or disk controller is saturated!
 
----
-
-## 2. The Inode Ghost: "No Space Left on Device" (When df says 90% Free!)
+## Checking inode exhaustion
 
 Here is an incident that has stumped thousands of engineers:
 
@@ -64,7 +57,8 @@ Filesystem      Size  Used Avail Use% Mounted on
 You have 85 Gigabytes of free disk space! Why is it throwing an error?
 
 ### The Answer: Inode Exhaustion
-Every single file on Linux requires an **Inode** (metadata index). 
+
+Every single file on Linux requires an **Inode** (metadata index).
 
 If an application generates millions of tiny zero-byte files (temporary sessions, unrotated logs), **you run out of Inodes before you run out of disk space.**
 
@@ -74,9 +68,7 @@ df -i
 ```
 If `IUse%` is **100%**, your disk is full, even if you have 500 GB of free space!
 
----
-
-## 3. The Phantom Disk Consumer: Deleted Files Held by Open Processes
+## Finding deleted files that are still open
 
 Another classic production trap:
 
@@ -94,16 +86,15 @@ In Linux, deleting a file with `rm` merely removes its directory entry. If a run
 lsof +L1
 ```
 
-### The SRE Fix:
+### Recovering disk space
+
 Never `rm` active log files! Instead, **truncate them in place**:
 ```bash
 # Frees disk space immediately without killing the process
 sudo truncate -s 0 /var/log/bloated_app.log
 ```
 
----
-
-## 4. Brendan Gregg's 60-Second Linux Triage Routine
+## The 60-second diagnostic sequence
 
 When an incident starts, execute these commands in sequence to diagnose CPU, memory, storage, and networking:
 
@@ -142,9 +133,7 @@ ip -s link
 ss -s
 ```
 
----
-
-## 5. Why `kill -9` Is a Production Sin
+## Choosing a process termination signal
 
 When a process is unresponsive, junior engineers immediately reach for:
 ```bash
@@ -152,35 +141,32 @@ kill -9 <PID>  # SIGKILL
 ```
 
 `kill -9` sends an uncatchable `SIGKILL` directly to the Linux kernel. The application gets **zero milliseconds to clean up**:
+
 * Database connection pools aren't closed.
 * In-flight socket writes are truncated.
 * State files are corrupted.
 
 ### The Professional SRE Order:
+
 1. Always send **`kill -15 <PID>` (`SIGTERM`)** first. This politely asks the process to finish active requests and shut down gracefully.
 2. Wait 10 seconds.
 3. Only if the process is completely deadlocked, escalate to `kill -9`.
 
----
-
-## 6. The 4 SRE Commandments of Linux Operations
+## Linux incident checklist
 
 1. **Never Trust `free` RAM; Look at `available`:** Linux aggressively uses unused RAM for read-ahead **Page Cache**. That memory is instantly reclaimable when applications request it.
 2. **Never Run Unconstrained `strace` on Production APIs:** Running `strace -p <PID>` can slow down high-throughput processes by 50x–100x. Use lightweight **eBPF tools** (`bpftrace`) instead.
 3. **Always Separate `/var/log` on Its Own Partition:** Never let a runaway application log file fill up the root `/` partition. If `/` fills to 100%, system daemons and SSH logins fail.
 4. **Tune Socket Limits in `sysctl.conf`:** By default, Linux limits socket listen backlogs (`somaxconn`) to 128 or 4096. For high-traffic web servers, tune it to 65,535.
 
----
-
-## Summary: Calm Under Fire
+## Key takeaways
 
 Production outages are stressful, but operating systems are deterministic machines.
 
 When you master kernel primitives:
+
 * You stop guessing and start measuring.
 * You isolate bottlenecks in 60 seconds.
 * You solve incidents with surgical precision.
-
----
 
 *What’s the strangest Linux kernel bug or production outage you've ever had to debug? Let me know in the comments!*

@@ -1,0 +1,102 @@
+:root {
+  color-scheme: light;
+  --paper: #f4f7f8;
+  --surface: #fff;
+  --ink: #172a37;
+  --muted: #4e6472;
+  --accent: #0c625b;
+  --line: #d2dfe3;
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--paper); }
+main, .site-header > div { max-width: 1030px; margin: auto; padding: 0 26px; }
+.site-header { background: #142b39; color: #fff; padding: 15px 0; }
+.site-header a { color: #fff; font-size: .92rem; font-weight: 650; }
+.site-header a + a { margin-inline-start: 18px; }
+main { padding-block: 42px 56px; }
+h1, h2, h3, h4 { line-height: 1.2; }
+h1 { font-size: clamp(2rem, 6vw, 3.2rem); margin: 0 0 18px; letter-spacing: -.045em; }
+h2 { font-size: 1.5rem; margin: 1.8em 0 .55em; letter-spacing: -.025em; }
+h3, h4 { margin: 1.5em 0 .45em; }
+p { margin: 0 0 1em; }
+a { color: var(--accent); text-underline-offset: .17em; overflow-wrap: anywhere; }
+button { font: inherit; cursor: pointer; }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #087e72; outline-offset: 3px; }
+.lede { font-size: 1.12rem; color: var(--muted); max-width: 720px; }
+.pane {
+  padding: clamp(16px, 4vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+  margin-top: 24px;
+}
+.pane h2:first-child, .pane h3:first-child { margin-top: 0; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 22px 0 9px; }
+.toolbar button {
+  padding: 7px 13px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: .88rem;
+  font-weight: 650;
+}
+.toolbar button.primary { background: var(--accent); color: #fff; }
+.status { color: var(--muted); min-height: 1.55em; margin: 0; font-size: .88rem; }
+.hint { color: var(--muted); font-size: .9rem; }
+.sources { margin-top: 20px; }
+.card-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr)); gap: 12px; padding: 0; list-style: none; }
+.card-list li { display: flex; }
+.card-list a {
+  display: flex;
+  align-items: center;
+  padding: 14px;
+  width: 100%;
+  min-height: 64px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.jump { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 0; list-style: none; }
+.jump a { font-weight: 600; }
+.outline { margin-top: 18px; }
+.outline ol { padding-left: 1.4em; margin: 8px 0 0; columns: 2 290px; }
+.outline li { break-inside: avoid; padding-bottom: 4px; }
+summary { cursor: pointer; font-weight: 650; color: var(--accent); }
+pre {
+  color: #102c3a;
+  background: #f0f5f7;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: auto;
+  margin: 1rem 0;
+  padding: 12px 14px;
+  font: .87rem/1.55 Consolas, "Courier New", monospace;
+  tab-size: 4;
+}
+code { font: .9em Consolas, "Courier New", monospace; }
+pre code { font: inherit; }
+blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 3px solid #84b4b1; color: var(--muted); }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; margin: 1em 0; width: 100%; }
+th, td { padding: .45em .65em; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { background: #f0f5f7; }
+figure { margin: 28px 0; }
+figure img { display: block; max-width: 100%; width: auto; height: auto; margin: auto; }
+figcaption { margin-top: 8px; color: var(--muted); font-size: .9rem; }
+.image-meta { display: flex; flex-wrap: wrap; gap: 3px 14px; align-items: baseline; }
+.image-meta summary, .image-meta a { font-size: .88rem; }
+.image-meta details p { margin-block: 3px 0; }
+.linkedin-copy { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.copy-buffer { position: fixed; left: -100000px; top: 0; width: 800px; }
+.copy-buffer.visible { position: static; width: auto; padding: 1rem; margin: 1rem 0; border: 2px solid var(--accent); }
+@media (max-width: 520px) {
+  main, .site-header > div { padding-inline: 15px; }
+  main { padding-block-start: 24px; }
+}

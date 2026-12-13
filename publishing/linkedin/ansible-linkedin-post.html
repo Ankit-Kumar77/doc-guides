@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ansible LinkedIn drafts</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#linkedin">LinkedIn drafts</a><a href="../../ANSIBLE_LINKEDIN_POST.md">Markdown source</a></div></header>
+  <main>
+    <h1>Ansible LinkedIn drafts</h1>
+    <p class="lede">Choose a draft and replace the Medium URL placeholder before posting.</p>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    
+    <section class="pane">
+      <h2>Discussion opener</h2>
+      <div class="toolbar"><button type="button" data-copy="post-1" class="primary">Copy post</button></div>
+      <pre class="linkedin-copy" id="post-1">Every DevOps engineer has a horror story that starts with:
+
+&quot;I just wrote a quick 50-line Bash script to update our servers...&quot;
+
+It works great on Server 1.
+Then it runs on Server 15, an error isn&#x27;t caught, configuration files get duplicated, and Friday night deployment turns into an incident bridge.
+
+Why? Because Bash is imperative. It executes commands blindly without checking current state.
+
+Ansible is declarative and idempotent. You define the desired end-state. If the file is already correct or the package is already installed, Ansible touches nothing.
+
+I wrote a practical guide on Medium breaking down modern Ansible for engineers:
+
+• The Agentless Superpower: Why OpenSSH + Python beat heavy background daemon agents
+• Under the Hood: How Ansible synthesizes and executes standalone Python payloads
+• Rolling Updates: Using serial batching and smart Handlers
+• Secret Hygiene: Encrypting credentials cleanly with Ansible Vault
+• The 3-line ansible.cfg tweak that reduces connection overhead
+
+Whether you&#x27;re managing 5 cloud instances or 5,000 servers, check it out here:
+
+[Paste Medium article URL]
+
+What’s your take: Do you prefer agentless push architectures (Ansible) or agent-based pull setups (Puppet/Chef)? Let’s discuss in the comments!
+
+#Ansible #DevOps #SRE #Linux #InfrastructureAsCode</pre>
+    </section>
+    <section class="pane">
+      <h2>Technical walkthrough</h2>
+      <div class="toolbar"><button type="button" data-copy="post-2" class="primary">Copy post</button></div>
+      <pre class="linkedin-copy" id="post-2">What does &quot;Idempotency&quot; actually mean in production infrastructure?
+
+In simple terms:
+If you run an Ansible playbook once, it configures your server to the exact desired state.
+If you run it 100 more times, zero changes happen, zero services crash, and zero side effects occur.
+
+That’s why Ansible remains the enterprise gold standard for configuration management. No background agents to patch, no daemon memory leaks, just pure OpenSSH and Python.
+
+To help developers, sysadmins, and platform engineers level up their automation, I wrote a comprehensive breakdown on Medium covering:
+
+• How Ansible compiles and runs Python modules behind the scenes
+• The difference between vars, defaults, and host_vars
+• How to use validate: to check a configuration before installing it
+• Enterprise secrets management with Ansible Vault
+
+Read the full article here: [Paste Medium article URL]
+
+If this helps your team write cleaner automation, drop a clap  and share it with your network!
+
+#DevOpsCommunity #AnsibleAutomation #SystemAdministration #Python #PlatformEngineering</pre>
+    </section>
+    <section class="pane">
+      <h2>Short post</h2>
+      <div class="toolbar"><button type="button" data-copy="post-3" class="primary">Copy post</button></div>
+      <pre class="linkedin-copy" id="post-3">Stop managing Linux servers with ad-hoc SSH commands and brittle shell scripts.
+
+Ansible gives you:
+ Agentless management over standard OpenSSH
+ True idempotency (declarative state enforcement)
+ Reusable, version-controlled playbooks and roles
+ Safe rolling upgrades via serial batches
+
+I put together a clean, 6-minute read on Medium explaining how modern Ansible works under the hood and how to tune it for speed:
+
+[Paste Medium article URL]
+
+Drop a comment: What’s your favorite Ansible module? (ansible.builtin.template takes the crown for me!)
+
+#Kubernetes #Ansible #Cloud #DevOps #SRE</pre>
+    </section>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

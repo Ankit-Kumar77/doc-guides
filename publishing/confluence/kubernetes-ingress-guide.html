@@ -1,0 +1,1048 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kubernetes Ingress Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../KUBERNETES_INGRESS_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Kubernetes Ingress Enterprise Guide</h1>
+    
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-executive-overview">1. Executive Overview</a></li><li><a href="#section-3-2-prerequisites-networking-fundamentals">2. Prerequisites &amp; Networking Fundamentals</a></li><li><a href="#section-4-3-kubernetes-networking-fundamentals">3. Kubernetes Networking Fundamentals</a></li><li><a href="#section-5-4-what-is-kubernetes-ingress">4. What Is Kubernetes Ingress?</a></li><li><a href="#section-6-5-ingress-architecture-request-lifecycle">5. Ingress Architecture &amp; Request Lifecycle</a></li><li><a href="#section-7-6-ingress-components-deep-dive">6. Ingress Components Deep Dive</a></li><li><a href="#section-8-7-ingress-routing-rules">7. Ingress Routing Rules</a></li><li><a href="#section-9-8-complete-kubernetes-ingress-yaml-breakdown">8. Complete Kubernetes Ingress YAML Breakdown</a></li><li><a href="#section-10-9-ingress-controller-comparison">9. Ingress Controller Comparison</a></li><li><a href="#section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</a></li><li><a href="#section-12-11-tls-https-certificate-management">11. TLS, HTTPS &amp; Certificate Management</a></li><li><a href="#section-13-12-advanced-traffic-management">12. Advanced Traffic Management</a></li><li><a href="#section-14-13-ingress-security-best-practices">13. Ingress Security Best Practices</a></li><li><a href="#section-15-14-observability-monitoring">14. Observability &amp; Monitoring</a></li><li><a href="#section-16-15-troubleshooting-incident-response-runbook">15. Troubleshooting &amp; Incident Response Runbook</a></li><li><a href="#section-17-16-performance-reliability">16. Performance &amp; Reliability</a></li><li><a href="#section-18-17-production-reference-architecture">17. Production Reference Architecture</a></li><li><a href="#section-19-18-kubernetes-ingress-vs-gateway-api">18. Kubernetes Ingress vs. Gateway API</a></li><li><a href="#section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</a></li><li><a href="#section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</a></li></ol></details>
+    <article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform Engineers, SREs, DevOps Engineers, Kubernetes Administrators, Application Architects</li>
+<li><strong>Kubernetes Target Version</strong> — v1.24+ (API: <code>networking.k8s.io/v1</code>)</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Kubernetes Platform / Traffic Management</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>Kubernetes Ingress is the foundational Layer 7 (HTTP/HTTPS) edge traffic routing mechanism for modern container platforms. While Kubernetes Services (<code>ClusterIP</code>, <code>NodePort</code>, <code>LoadBalancer</code>) operate predominantly at Layer 4 (TCP/UDP), Ingress decouples external DNS hostnames, URI routing rules, TLS certificates, and traffic shaping policies from internal workload topology.</p>
+<h2 id="section-2-1-executive-overview">1. Executive Overview</h2>
+<h3>The Ingress Problem Statement</h3>
+<p>In a vanilla Kubernetes cluster, containerized Pods are ephemeral, dynamically scheduled across heterogeneous compute nodes, and assigned dynamic private IP addresses that are non-routable from the public internet or external corporate networks.</p>
+<p>Historically, exposing workloads externally involved three legacy approaches:</p>
+<ol>
+<li><strong>Direct HostPorts:</strong> Binding container ports directly to node physical interfaces (introduces port collision, security risks, and breaks scheduling elasticity).</li>
+<li><strong>NodePort Services:</strong> Allocating a high-range port (<code>30000-32767</code>) on every cluster node (demands external port-translation infrastructure, exposes node IPs, and lacks Layer 7 path routing).</li>
+<li><strong>LoadBalancer Services:</strong> Provisioning a dedicated cloud provider Network Load Balancer (NLB/ELB/ALB) for <em>every</em> individual service.</li>
+</ol>
+<p>At enterprise scale (100+ microservices), creating a separate cloud load balancer for each service incurs prohibitive cloud infrastructure expenses, exhausts cloud provider IP/balancer quotas, creates DNS sprawl, and prevents unified TLS certificate management, global rate limiting, and centralized authentication.</p>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-01.png"><img alt="The Ingress Problem Statement (flow diagram). Shows External Traffic Space; External Client (Web); External Client (Mobile); Authoritative DNS (*.example.com)." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-01.png"/></a><figcaption><p data-caption="">Figure 1. The Ingress Problem Statement (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The Ingress Problem Statement (flow diagram). Shows External Traffic Space; External Client (Web); External Client (Mobile); Authoritative DNS (*.example.com).</p></details></div></figcaption></figure>
+
+<h3>Core Problems Solved by Kubernetes Ingress</h3>
+<ul>
+<li><strong>Single Edge IP / Load Balancer Consolidation:</strong> Routes hundreds of services through a single external load balancer and public IP address.</li>
+<li><strong>Layer 7 Context-Aware Routing:</strong> Inspects HTTP <code>Host</code> headers and URI path patterns to dispatch requests to distinct upstream applications.</li>
+<li><strong>Unified TLS Termination:</strong> Offloads cryptographic overhead (RSA/ECDSA decryption) at the cluster edge, managing certificates centrally via Kubernetes Secrets.</li>
+<li><strong>Decoupled API Routing Policies:</strong> Allows development teams to declare application routing rules independently without touching network firewalls or cloud load balancers.</li>
+</ul>
+<h2 id="section-3-2-prerequisites-networking-fundamentals">2. Prerequisites &amp; Networking Fundamentals</h2>
+<p>Understanding Kubernetes Ingress requires mastery of foundational networking layers and reverse proxy mechanics.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>LAYER</th>
+<th>NAME</th>
+<th>PROTOCOLS / ARTIFACTS</th>
+<th>INGRESS ROLE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Layer 7</td>
+<td>Application Layer</td>
+<td>HTTP/1.1, HTTP/2, gRPC, WebSocket, TLS SNI</td>
+<td>Ingress Engine Scope</td>
+</tr>
+<tr>
+<td>Layer 4</td>
+<td>Transport Layer</td>
+<td>TCP, UDP (Ports, SYN/ACK, Sequence No.)</td>
+<td>Cloud LB / NodePort</td>
+</tr>
+<tr>
+<td>Layer 3</td>
+<td>Network Layer</td>
+<td>IP (Packets, Routing, CIDR, Subnets)</td>
+<td>CNI (Calico/Cilium)</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Core Definitions</h3>
+<ul>
+<li><strong>IP Address &amp; Port:</strong> An IP address identifies a network interface host on a network (Layer 3). A port (0–65535) identifies an isolated operating system process or socket listener (Layer 4).</li>
+<li><strong>TCP (Transmission Control Protocol):</strong> Connection-oriented protocol providing reliable, ordered, error-checked byte stream delivery via three-way handshakes (<code>SYN</code>, <code>SYN-ACK</code>, <code>ACK</code>).</li>
+<li><strong>HTTP / HTTPS:</strong> Layer 7 application protocols. Plain HTTP runs in cleartext. HTTPS wraps HTTP inside an encrypted Transport Layer Security (TLS) tunnel.</li>
+<li><strong>DNS &amp; Hostnames:</strong> Domain Name System maps human-readable Fully Qualified Domain Names (<code>api.example.com</code>) to IP addresses (<code>203.0.113.50</code>). The client sends the requested domain inside the HTTP <code>Host</code> header and the TLS <code>Server Name Indication</code> (SNI) extension.</li>
+<li><strong>TLS Certificates &amp; Keys:</strong> Public X.509 certificate contains the server's public key and domain identity (Subject Alternative Names), signed by a trusted Certificate Authority (CA). The private key decrypts session key exchanges.</li>
+</ul>
+<h3>Forward Proxy vs. Reverse Proxy</h3>
+<ul>
+<li><strong>Forward Proxy:</strong> Sits in front of a group of <strong>clients</strong>. Regulates and intercepts outbound requests to the internet (e.g., corporate egress firewalls, content filtering, caching).</li>
+<li><strong>Reverse Proxy:</strong> Sits in front of a group of <strong>servers</strong>. Receives inbound requests from external clients and routes them internally to destination services (e.g., Ingress Controller, NGINX, HAProxy, Envoy).</li>
+</ul>
+<h3>Layer 4 vs. Layer 7 Load Balancing</h3>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-02.png"><img alt="Layer 4 vs. Layer 7 Load Balancing (flow diagram). Shows Layer 4 Load Balancing (Transport: TCP/UDP); Client Connection; Layer 4 Load Balancer; Backend Server 1." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-02.png"/></a><figcaption><p data-caption="">Figure 2. Layer 4 vs. Layer 7 Load Balancing (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Layer 4 vs. Layer 7 Load Balancing (flow diagram). Shows Layer 4 Load Balancing (Transport: TCP/UDP); Client Connection; Layer 4 Load Balancer; Backend Server 1.</p></details></div></figcaption></figure>
+
+<h2 id="section-4-3-kubernetes-networking-fundamentals">3. Kubernetes Networking Fundamentals</h2>
+<p>Every pod in a Kubernetes cluster receives a unique IP address from the cluster's Pod CIDR range via the Container Network Interface (CNI) plugin (e.g., Cilium, Calico, AWS VPC CNI).</p>
+<h3>Why Pod IPs Are Not Suitable External Endpoints</h3>
+<ol>
+<li><strong>Ephemeral Lifecycle:</strong> Pods are replaced constantly during deployments, restarts, scaling events, and node drains. Their IPs are completely dynamic and non-deterministic.</li>
+<li><strong>Non-Routable Addressing:</strong> Pod IPs belong to an overlay network or VPC subnet not exposed directly to external internet routing tables.</li>
+<li><strong>No Native Balancing:</strong> Direct IP communication lacks built-in client-side health checks, automated failover, or path-based distribution.</li>
+</ol>
+<h3>The Service Abstraction: ClusterIP, NodePort, and LoadBalancer</h3>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-03.png"><img alt="The Service Abstraction ClusterIP NodePort and LoadBalancer (flow diagram). Shows External Client; Cluster Node (Host Network); NodePort (30000-32767); kube-proxy / eBPF Engine." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-03.png"/></a><figcaption><p data-caption="">Figure 3. The Service Abstraction ClusterIP NodePort and LoadBalancer (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>The Service Abstraction ClusterIP NodePort and LoadBalancer (flow diagram). Shows External Client; Cluster Node (Host Network); NodePort (30000-32767); kube-proxy / eBPF Engine.</p></details></div></figcaption></figure>
+
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Service Type</th>
+<th style="text-align:left">Scope</th>
+<th style="text-align:left">Mechanism</th>
+<th style="text-align:left">Limitations</th>
+<th style="text-align:left">Primary Use Case</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>ClusterIP</strong></td>
+<td style="text-align:left">Internal Only</td>
+<td style="text-align:left">Allocates a virtual cluster IP managed by <code>kube-proxy</code> via <code>iptables</code>/IPVS or eBPF.</td>
+<td style="text-align:left">Inaccessible from outside the cluster.</td>
+<td style="text-align:left">Inter-service microservice communication, database access, internal caches.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>NodePort</strong></td>
+<td style="text-align:left">External to Node IP</td>
+<td style="text-align:left">Opens a dedicated port on every cluster node across <code>30000-32767</code>.</td>
+<td style="text-align:left">Port exhaustion (max 2767 ports), security risk of exposing node IPs, no L7 routing.</td>
+<td style="text-align:left">Developer debugging, internal on-prem load balancers pointing to nodes.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LoadBalancer</strong></td>
+<td style="text-align:left">External via Cloud</td>
+<td style="text-align:left">Provisions an external Cloud Provider Load Balancer (AWS NLB, GCP Cloud LB) routing to NodePorts.</td>
+<td style="text-align:left">Costly at scale (1 balancer per service), slow provisioning, no host/path multiplexing.</td>
+<td style="text-align:left">Edge entrypoint for the Ingress Controller itself, raw TCP/UDP stream exposure.</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Endpoints and EndpointSlices</h3>
+<p>When a Kubernetes Service is created with a <code>.spec.selector</code>, the EndpointSlice controller automatically generates <code>EndpointSlice</code> objects. These objects track the healthy Pod IP addresses matching the selector labels and their port readiness. The Ingress Controller uses EndpointSlices directly to route traffic to active Pods.</p>
+<h2 id="section-5-4-what-is-kubernetes-ingress">4. What Is Kubernetes Ingress?</h2>
+<p><strong>Kubernetes Ingress</strong> is an API resource (<code>networking.k8s.io/v1</code>) that defines a declarative set of routing rules, hostnames, URI paths, and TLS configurations for inbound connections targeting cluster services.</p>
+<blockquote>
+<p>[!IMPORTANT]
+<strong>The Critical Dichotomy: Ingress Resource vs. Ingress Controller</strong></p>
+<ul>
+<li><strong>The Ingress Resource:</strong> A passive declarative schema stored in <code>etcd</code>. Creating an Ingress manifest without an Ingress Controller active in the cluster has <strong>zero effect on networking</strong>. No ports will open, no proxies will route, and no DNS will respond.</li>
+<li><strong>The Ingress Controller:</strong> An active, continuously running application daemon (typically deployed as a <code>Deployment</code> or <code>DaemonSet</code>) that monitors the Kubernetes API server for Ingress, Service, and EndpointSlice events, translates them into reverse proxy configurations (NGINX, Envoy, Traefik, HAProxy), and serves actual Layer 7 client traffic.</li>
+</ul>
+</blockquote>
+<figure data-file="diagram-04.png" data-marker="FIGURE 4 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-04.png"><img alt="What Is Kubernetes Ingress (flow diagram). Shows Kubernetes Control Plane (API &amp; Storage); kube-apiserver; Platform / Dev Operations; Ingress Manifest (YAML)." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-04.png"/></a><figcaption><p data-caption="">Figure 4. What Is Kubernetes Ingress (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-04.png">Download diagram-04.png</a><details><summary>Alt text</summary><p>What Is Kubernetes Ingress (flow diagram). Shows Kubernetes Control Plane (API &amp; Storage); kube-apiserver; Platform / Dev Operations; Ingress Manifest (YAML).</p></details></div></figcaption></figure>
+
+<h2 id="section-6-5-ingress-architecture-request-lifecycle">5. Ingress Architecture &amp; Request Lifecycle</h2>
+<p>A complete trace of a client request entering the infrastructure illustrates how Layer 4 transport, Layer 7 proxying, and internal Kubernetes routing interoperate.</p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 5 PNG"><a href="../../assets/kubernetes-ingress-guide/illustration-01.png"><img alt="End-to-end request lifecycle sequence" loading="lazy" src="../../assets/kubernetes-ingress-guide/illustration-01.png"/></a><figcaption><p data-caption="">Figure 5. End-to-end request lifecycle sequence.</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>End-to-end request lifecycle sequence</p></details></div></figcaption></figure>
+
+<h3>Request Flow Sequence Diagram</h3>
+<figure data-file="diagram-05.png" data-marker="FIGURE 6 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-05.png"><img alt="Request Flow Sequence Diagram (sequence)" loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-05.png"/></a><figcaption><p data-caption="">Figure 6. Request Flow Sequence Diagram (sequence).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-05.png">Download diagram-05.png</a><details><summary>Alt text</summary><p>Request Flow Sequence Diagram (sequence)</p></details></div></figcaption></figure>
+
+<blockquote>
+<p>[!NOTE]
+<strong>Performance Architecture Note:</strong> Production Ingress Controllers (NGINX, Envoy, Traefik) <strong>bypass <code>kube-proxy</code> cluster IP routing entirely</strong>. Rather than proxying traffic to the virtual <code>ClusterIP</code> and suffering double NAT, the controller reads the <code>EndpointSlice</code> directly from the API server and load balances directly to the container's private Pod IP.</p>
+</blockquote>
+<h2 id="section-7-6-ingress-components-deep-dive">6. Ingress Components Deep Dive</h2>
+<figure data-file="diagram-06.png" data-marker="FIGURE 7 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-06.png"><img alt="Ingress Components Deep Dive (flow diagram). Shows Ingress Resource (.yaml); spec.ingressClassName: 'external-nginx'; spec.rules (Hosts, Paths); spec.tls (SecretRef)." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-06.png"/></a><figcaption><p data-caption="">Figure 7. Ingress Components Deep Dive (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-06.png">Download diagram-06.png</a><details><summary>Alt text</summary><p>Ingress Components Deep Dive (flow diagram). Shows Ingress Resource (.yaml); spec.ingressClassName: 'external-nginx'; spec.rules (Hosts, Paths); spec.tls (SecretRef).</p></details></div></figcaption></figure>
+
+<h3>1. The Ingress Resource</h3>
+<p>An API object defining:</p>
+<ul>
+<li><strong><code>ingressClassName</code></strong>: Declares which controller should process this resource.</li>
+<li><strong><code>rules</code></strong>: Hostnames and paths mapped to target services.</li>
+<li><strong><code>tls</code></strong>: Server certificates and private keys used for decryption.</li>
+</ul>
+<h3>2. The Ingress Controller</h3>
+<p>A specialized software component responsible for:</p>
+<ul>
+<li>Monitoring the Kubernetes API via Informers and Watchers.</li>
+<li>Generating proxy configuration files dynamically (e.g., <code>nginx.conf</code> or Envoy discovery clusters via xDS).</li>
+<li>Executing health checks on upstream pod targets.</li>
+<li>Collecting Layer 7 metrics (RED: Rate, Errors, Duration).</li>
+</ul>
+<h3>3. The IngressClass Resource</h3>
+<p>Introduced in Kubernetes v1.18 to replace the deprecated <code>kubernetes.io/ingress.class</code> annotation. It establishes a multi-tenant cluster environment where multiple controllers (e.g., internal-only vs. internet-facing) coexist without configuration collisions.</p>
+<pre><code class="language-yaml">apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: public-nginx
+  annotations:
+    ingressclass.kubernetes.io/is-default-class: "true"
+spec:
+  controller: k8s.io/ingress-nginx
+</code></pre>
+<h2 id="section-8-7-ingress-routing-rules">7. Ingress Routing Rules</h2>
+<p>Ingress supports two primary mechanisms for Layer 7 traffic routing: <strong>Host-based routing</strong> (Virtual Hosting) and <strong>Path-based routing</strong> (URI routing).</p>
+<h3>Host-Based Routing (Virtual Hosting)</h3>
+<p>Routes requests based on the HTTP <code>Host</code> header sent by the client.</p>
+<figure data-file="illustration-02.png" data-marker="FIGURE 8 PNG"><a href="../../assets/kubernetes-ingress-guide/illustration-02.png"><img alt="Host-Based Routing (Virtual Hosting)" loading="lazy" src="../../assets/kubernetes-ingress-guide/illustration-02.png"/></a><figcaption><p data-caption="">Figure 8. Host-Based Routing (Virtual Hosting).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>Host-Based Routing (Virtual Hosting)</p></details></div></figcaption></figure>
+
+<h3>Path-Based Routing (URI Context Routing)</h3>
+<p>Routes requests hitting the same domain to different backend microservices based on the URL prefix or exact string.</p>
+<figure data-file="illustration-03.png" data-marker="FIGURE 9 PNG"><a href="../../assets/kubernetes-ingress-guide/illustration-03.png"><img alt="Path-Based Routing (URI Context Routing)" loading="lazy" src="../../assets/kubernetes-ingress-guide/illustration-03.png"/></a><figcaption><p data-caption="">Figure 9. Path-Based Routing (URI Context Routing).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/illustration-03.png">Download illustration-03.png</a><details><summary>Alt text</summary><p>Path-Based Routing (URI Context Routing)</p></details></div></figcaption></figure>
+
+<h3>Path Types: Prefix vs. Exact vs. ImplementationSpecific</h3>
+<p>The Kubernetes Ingress specification mandates explicit path matching behavior via <code>pathType</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left"><code>pathType</code></th>
+<th style="text-align:left">Matching Behavior</th>
+<th style="text-align:left">Rules &amp; Mechanics</th>
+<th style="text-align:left">Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong><code>Exact</code></strong></td>
+<td style="text-align:left">Strict string match</td>
+<td style="text-align:left">Matches the URL path strictly, case-sensitively. A trailing slash is treated as a different path.</td>
+<td style="text-align:left"><code>/api</code> matches <code>/api</code>&lt;br&gt;Does <strong>not</strong> match <code>/api/</code> or <code>/api/v1</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>Prefix</code></strong></td>
+<td style="text-align:left">Element-by-element prefix match</td>
+<td style="text-align:left">Matches the path split by the <code>/</code> delimiter. Each path element must match fully.</td>
+<td style="text-align:left"><code>/api</code> matches <code>/api</code>, <code>/api/</code>, and <code>/api/v1</code>.&lt;br&gt;Does <strong>not</strong> match <code>/apiv2</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>ImplementationSpecific</code></strong></td>
+<td style="text-align:left">Controller-dependent</td>
+<td style="text-align:left">Syntax and regex interpretation depend on the Ingress Controller (e.g., NGINX PCRE regex matching).</td>
+<td style="text-align:left">Defined by annotations like <code>nginx.ingress.kubernetes.io/use-regex: "true"</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<figure data-file="diagram-07.png" data-marker="FIGURE 10 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-07.png"><img alt="Path Types Prefix vs. Exact vs. ImplementationSpecific (flow diagram). Shows Inbound Request: /api/v1/orders; Path Matching Logic; Exact: /api; Prefix: /api." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-07.png"/></a><figcaption><p data-caption="">Figure 10. Path Types Prefix vs. Exact vs. ImplementationSpecific (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-07.png">Download diagram-07.png</a><details><summary>Alt text</summary><p>Path Types Prefix vs. Exact vs. ImplementationSpecific (flow diagram). Shows Inbound Request: /api/v1/orders; Path Matching Logic; Exact: /api; Prefix: /api.</p></details></div></figcaption></figure>
+
+<h2 id="section-9-8-complete-kubernetes-ingress-yaml-breakdown">8. Complete Kubernetes Ingress YAML Breakdown</h2>
+<p>Below is a fully functional, production-ready Ingress manifest utilizing the modern <code>networking.k8s.io/v1</code> specification.</p>
+<pre><code class="language-yaml">apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: enterprise-api-ingress
+  namespace: production
+  labels:
+    app.kubernetes.io/name: enterprise-api
+    app.kubernetes.io/part-of: platform-gateway
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTP"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "15"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: public-nginx
+  tls:
+    - hosts:
+        - demo.example.com
+      secretName: demo-example-tls-cert
+  rules:
+    - host: demo.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: demo-api-service
+                port:
+                  number: 8080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: demo-frontend-service
+                port:
+                  name: http-web
+</code></pre>
+<h3>Line-by-Line Schema Breakdown</h3>
+<ul>
+<li><code>apiVersion: networking.k8s.io/v1</code>: Stable API version since Kubernetes v1.19. (Never use <code>extensions/v1beta1</code> or <code>networking.k8s.io/v1beta1</code> which are removed in Kubernetes 1.22+).</li>
+<li><code>kind: Ingress</code>: Declares this object as an Ingress routing resource.</li>
+<li><code>metadata.name</code>: The identifier for this Ingress object within the target namespace (<code>enterprise-api-ingress</code>).</li>
+<li><code>metadata.namespace</code>: Enforces namespace isolation. <strong>An Ingress resource can only route traffic to backend Services located in the same namespace.</strong></li>
+<li><code>metadata.annotations</code>: Key-value configuration overrides passed directly to the controller proxy engine.</li>
+<li><code>spec.ingressClassName: public-nginx</code>: Explicitly binds this resource to an <code>IngressClass</code> object named <code>public-nginx</code>, preventing accidental parsing by internal controllers.</li>
+<li><code>spec.tls</code>: Array of TLS termination configurations.
+<ul>
+<li><code>hosts</code>: List of SNI hostnames protected by this certificate.</li>
+<li><code>secretName</code>: References the Kubernetes Secret of type <code>kubernetes.io/tls</code> containing <code>tls.crt</code> and <code>tls.key</code>.</li>
+</ul>
+</li>
+<li><code>spec.rules</code>: Array of routing criteria.
+<ul>
+<li><code>host</code>: The FQDN to match against the client's HTTP <code>Host</code> header.</li>
+<li><code>http.paths</code>: List of URL path mappings under this host.</li>
+<li><code>pathType: Prefix</code>: Standard element-wise URL prefix evaluation.</li>
+<li><code>backend.service.name</code>: The exact name of the Kubernetes <code>Service</code> to target.</li>
+<li><code>backend.service.port.number</code>: The numeric port exposed by the target Service.</li>
+<li><code>backend.service.port.name</code>: Alternatively, the named port (<code>http-web</code>) declared on the Service.</li>
+</ul>
+</li>
+</ul>
+<h2 id="section-10-9-ingress-controller-comparison">9. Ingress Controller Comparison</h2>
+<p>Choosing an Ingress Controller is an architectural decision dictated by throughput, latency, dynamic reconfiguration capabilities, protocol needs, and operational overhead.</p>
+<figure data-file="diagram-08.png" data-marker="FIGURE 11 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-08.png"><img alt="Ingress Controller Comparison (quadrant chart)" loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-08.png"/></a><figcaption><p data-caption="">Figure 11. Ingress Controller Comparison (quadrant chart).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-08.png">Download diagram-08.png</a><details><summary>Alt text</summary><p>Ingress Controller Comparison (quadrant chart)</p></details></div></figcaption></figure>
+
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Controller</th>
+<th style="text-align:left">Underpinning Engine</th>
+<th style="text-align:left">Reconfiguration Architecture</th>
+<th style="text-align:left">Best Use Cases</th>
+<th style="text-align:left">Lifecycle &amp; Modern Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>ingress-nginx</strong> (Kubernetes Community)</td>
+<td style="text-align:left">NGINX Open Source + Lua</td>
+<td style="text-align:left">Traditional template rewrite with worker process reloads on certain changes (Lua used for dynamic backend updates).</td>
+<td style="text-align:left">Standard workloads, ubiquitous documentation, rapid local lab setup.</td>
+<td style="text-align:left">Stable, but feature-frozen. The community actively recommends Gateway API and Envoy-based controllers for new production platforms.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Traefik</strong></td>
+<td style="text-align:left">Go native</td>
+<td style="text-align:left">100% dynamic in-memory configuration updates without process reloads.</td>
+<td style="text-align:left">Microservices, Docker-centric shops, automated Let's Encrypt TLS issuance out-of-the-box.</td>
+<td style="text-align:left">Actively developed, commercial enterprise support available from Traefik Labs.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Envoy Gateway / Contour / Emissary</strong></td>
+<td style="text-align:left">Envoy Proxy (C++)</td>
+<td style="text-align:left">Dynamic xDS gRPC control plane APIs. Zero reload drops, thread-local lockless table swaps.</td>
+<td style="text-align:left">Ultra-low latency, large-scale clusters (10k+ pods), gRPC/HTTP3, modern Gateway API adoption.</td>
+<td style="text-align:left">Industry-standard tier-1 foundation. Cloud Native Computing Foundation (CNCF) graduate.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Kong Ingress Controller</strong></td>
+<td style="text-align:left">OpenResty (NGINX + Lua)</td>
+<td style="text-align:left">Dynamic database/in-memory configuration updates via Admin API.</td>
+<td style="text-align:left">API Gateway requirements: OAuth2, API key validation, consumer rate limiting, developer portals.</td>
+<td style="text-align:left">Mature, robust plugin marketplace, supported by Kong Inc.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HAProxy Ingress</strong></td>
+<td style="text-align:left">HAProxy</td>
+<td style="text-align:left">Dynamic runtime socket updates with zero packet drops.</td>
+<td style="text-align:left">High-volume connection concurrency, low CPU overhead, massive TLS connection termination.</td>
+<td style="text-align:left">High-performance enterprise edge, actively maintained.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</h2>
+<p>This lab provides an executable, end-to-end tutorial using <code>kind</code> (Kubernetes in Docker). It deploys two sample microservices (<code>frontend</code> and <code>backend-api</code>) and exposes them through a single Ingress Controller with host and path routing.</p>
+<h3>Step 1: Provision Cluster with Ingress Port Mappings</h3>
+<p>Create a file named <code>kind-cluster.yaml</code>. This configuration maps container ports 80 and 443 from the host machine directly into the kind worker node.</p>
+<pre><code class="language-yaml">kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 80
+        protocol: TCP
+      - containerPort: 443
+        hostPort: 443
+        protocol: TCP
+</code></pre>
+<p>Deploy the cluster and verify connectivity:</p>
+<pre><code class="language-bash">kind create cluster --config kind-cluster.yaml --name ingress-lab
+
+kubectl cluster-info
+kubectl get nodes -o wide
+kubectl get pods -A
+</code></pre>
+<h3>Step 2: Deploy Sample Applications (Frontend &amp; Backend API)</h3>
+<p>Create <code>applications.yaml</code> containing two distinct deployments and services:</p>
+<pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend-deployment
+  namespace: default
+  labels:
+    app: frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+        - name: web
+          image: hashicorp/http-echo:0.2.3
+          args:
+            - "-text=FRONTEND APPLICATION :: VERSION 1.0.0"
+            - "-listen=:80"
+          ports:
+            - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-service
+  namespace: default
+spec:
+  type: ClusterIP
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-api-deployment
+  namespace: default
+  labels:
+    app: backend-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: backend-api
+  template:
+    metadata:
+      labels:
+        app: backend-api
+    spec:
+      containers:
+        - name: api
+          image: hashicorp/http-echo:0.2.3
+          args:
+            - "-text=BACKEND API SERVICE :: JSON PAYLOAD OK"
+            - "-listen=:8080"
+          ports:
+            - containerPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-api-service
+  namespace: default
+spec:
+  type: ClusterIP
+  selector:
+    app: backend-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+</code></pre>
+<p>Apply the applications:</p>
+<pre><code class="language-bash">kubectl apply -f applications.yaml
+kubectl wait --namespace default --for=condition=ready pod --selector=app=frontend --timeout=90s
+kubectl wait --namespace default --for=condition=ready pod --selector=app=backend-api --timeout=90s
+</code></pre>
+<h3>Step 3: Install the Ingress Controller</h3>
+<p>Deploy the official Ingress-NGINX controller customized specifically for <code>kind</code>:</p>
+<pre><code class="language-bash">kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
+
+# Wait for the Ingress-NGINX admission webhook and controller pods to be operational
+kubectl wait --namespace ingress-nginx \
+  --for=condition=ready pod \
+  --selector=app.kubernetes.io/component=controller \
+  --timeout=180s
+</code></pre>
+<p>Verify controller resources:</p>
+<pre><code class="language-bash">kubectl get pods -n ingress-nginx -o wide
+kubectl get ingressclass
+</code></pre>
+<h3>Step 4: Create the Ingress Resource</h3>
+<p>Create <code>lab-ingress.yaml</code>:</p>
+<pre><code class="language-yaml">apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: lab-unified-ingress
+  namespace: default
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: lab.local
+      http:
+        paths:
+          - path: /api(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: backend-api-service
+                port:
+                  number: 8080
+          - path: /()(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: frontend-service
+                port:
+                  number: 80
+</code></pre>
+<p>Apply the manifest:</p>
+<pre><code class="language-bash">kubectl apply -f lab-ingress.yaml
+</code></pre>
+<h3>Step 5: Test Traffic Routing</h3>
+<p>Use <code>curl</code> to simulate HTTP requests with host headers pointing to <code>localhost:80</code>:</p>
+<pre><code class="language-bash"># 1. Test Root Path -&gt; Routes to Frontend Application
+curl -i -H "Host: lab.local" http://localhost/
+
+# Expected output:
+# HTTP/1.1 200 OK
+# FRONTEND APPLICATION :: VERSION 1.0.0
+
+# 2. Test /api Path -&gt; Routes to Backend API Service
+curl -i -H "Host: lab.local" http://localhost/api/
+
+# Expected output:
+# HTTP/1.1 200 OK
+# BACKEND API SERVICE :: JSON PAYLOAD OK
+
+# 3. Test Unknown Hostname -&gt; Returns Default Backend 404
+curl -i -H "Host: unknown.com" http://localhost/
+
+# Expected output:
+# HTTP/1.1 404 Not Found
+</code></pre>
+<h3>Step 6: Verify Kubernetes Internal Plumbing</h3>
+<pre><code class="language-bash"># Inspect the Ingress definition and address assignment
+kubectl get ingress -A
+kubectl describe ingress lab-unified-ingress
+
+# Inspect EndpointSlices to confirm Pod IP bindings
+kubectl get endpointslices -l kubernetes.io/service-name=frontend-service
+kubectl get endpointslices -l kubernetes.io/service-name=backend-api-service
+</code></pre>
+<h3>Step 7: Clean Up</h3>
+<p>Tear down the lab resources:</p>
+<pre><code class="language-bash">kubectl delete -f lab-ingress.yaml
+kubectl delete -f applications.yaml
+kind delete cluster --name ingress-lab
+</code></pre>
+<h2 id="section-12-11-tls-https-certificate-management">11. TLS, HTTPS &amp; Certificate Management</h2>
+<p>Production Ingress infrastructure must enforce strict cryptographic standards for all external traffic.</p>
+<figure data-file="diagram-09.png" data-marker="FIGURE 12 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-09.png"><img alt="TLS HTTPS &amp; Certificate Management (flow diagram). Shows External Untrusted Network; Web / API Client; Ingress Gateway Tier (TLS Termination); Ingress Controller (Envoy / NGINX)." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-09.png"/></a><figcaption><p data-caption="">Figure 12. TLS HTTPS &amp; Certificate Management (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-09.png">Download diagram-09.png</a><details><summary>Alt text</summary><p>TLS HTTPS &amp; Certificate Management (flow diagram). Shows External Untrusted Network; Web / API Client; Ingress Gateway Tier (TLS Termination); Ingress Controller (Envoy / NGINX).</p></details></div></figcaption></figure>
+
+<h3>Secret Representation for TLS</h3>
+<p>Kubernetes stores TLS certificates as Secrets of type <code>kubernetes.io/tls</code>:</p>
+<pre><code class="language-bash">kubectl create secret tls production-wildcard-tls \
+  --cert=path/to/fullchain.pem \
+  --key=path/to/privkey.pem \
+  --namespace=production
+</code></pre>
+<h3>Automated Certificate Lifecycle with cert-manager</h3>
+<p>Manual certificate management is an operational failure mode. The industry standard is <strong><code>cert-manager</code></strong>, which introduces custom resources (<code>Issuer</code>, <code>ClusterIssuer</code>, <code>Certificate</code>) to automate issuance and renewal from Let's Encrypt or corporate Vault PKI.</p>
+<figure data-file="diagram-10.png" data-marker="FIGURE 13 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-10.png"><img alt="Automated Certificate Lifecycle with cert-manager (flow diagram). Shows Ingress with Annotation\n'cert-manager.io/cluster-issuer'; cert-manager Controller; Let's Encrypt / Vault CA; K8s Secret (tls.crt / tls.key)." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-10.png"/></a><figcaption><p data-caption="">Figure 13. Automated Certificate Lifecycle with cert-manager (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-10.png">Download diagram-10.png</a><details><summary>Alt text</summary><p>Automated Certificate Lifecycle with cert-manager (flow diagram). Shows Ingress with Annotation\n'cert-manager.io/cluster-issuer'; cert-manager Controller; Let's Encrypt / Vault CA; K8s Secret (tls.crt / tls.key).</p></details></div></figcaption></figure>
+
+<pre><code class="language-yaml">apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-production
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: sre-team@company.com
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - http01:
+          ingress:
+            class: nginx
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: secure-store-ingress
+  namespace: production
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-production"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - store.company.com
+      secretName: store-tls-auto-cert
+  rules:
+    - host: store.company.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: store-frontend-svc
+                port:
+                  number: 80
+</code></pre>
+<h2 id="section-13-12-advanced-traffic-management">12. Advanced Traffic Management</h2>
+<p>Enterprise workloads require capabilities beyond basic routing, such as canary deployments, rate limiting, and session affinity.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>CAPABILITY</th>
+<th>PRIMARY USE CASE</th>
+<th>NATIVE K8S SPEC?</th>
+<th>CONTROLLER MECHANISM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Canary Releases</td>
+<td>Safe progressive rollouts (10% v2)</td>
+<td>No</td>
+<td>Annotations / CRDs</td>
+</tr>
+<tr>
+<td>Sticky Sessions</td>
+<td>Stateful legacy UI applications</td>
+<td>No</td>
+<td>Cookie / Hash injection</td>
+</tr>
+<tr>
+<td>Rate Limiting</td>
+<td>DDoS &amp; brute-force mitigation</td>
+<td>No</td>
+<td>Leaky Bucket / Redis</td>
+</tr>
+<tr>
+<td>WebSockets</td>
+<td>Real-time duplex channels</td>
+<td>Partial (L4)</td>
+<td>Upgrade Header Pass</td>
+</tr>
+<tr>
+<td>Path Rewriting</td>
+<td>Strip prefixes (/api/v1 -&gt; /)</td>
+<td>No</td>
+<td>Regex substitution</td>
+</tr>
+</tbody>
+</table></div>
+<h3>1. Canary Releases (Progressive Traffic Splitting)</h3>
+<p>Allows a platform team to route a tiny percentage of live production traffic to a newly released version of a service without altering DNS or client code.</p>
+<figure data-file="diagram-11.png" data-marker="FIGURE 14 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-11.png"><img alt="Canary Releases (Progressive Traffic Splitting) (flow diagram). Shows Incoming Traffic: 100%; Ingress Controller; Service: api-v1-service (Stable); Service: api-v2-service (Canary)." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-11.png"/></a><figcaption><p data-caption="">Figure 14. Canary Releases (Progressive Traffic Splitting) (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-11.png">Download diagram-11.png</a><details><summary>Alt text</summary><p>Canary Releases (Progressive Traffic Splitting) (flow diagram). Shows Incoming Traffic: 100%; Ingress Controller; Service: api-v1-service (Stable); Service: api-v2-service (Canary).</p></details></div></figcaption></figure>
+
+<pre><code class="language-yaml"># Stable Production Ingress
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-stable
+  namespace: production
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: api.company.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-v1-service
+                port:
+                  number: 8080
+---
+# Canary Deployment Ingress (10% of traffic)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-canary
+  namespace: production
+  annotations:
+    nginx.ingress.kubernetes.io/canary: "true"
+    nginx.ingress.kubernetes.io/canary-weight: "10"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: api.company.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-v2-service
+                port:
+                  number: 8080
+</code></pre>
+<h3>2. Sticky Sessions (Session Affinity)</h3>
+<p>Directs requests from the same user to the same upstream Pod replica using an encrypted cookie.</p>
+<pre><code class="language-yaml">metadata:
+  annotations:
+    nginx.ingress.kubernetes.io/affinity: "cookie"
+    nginx.ingress.kubernetes.io/session-cookie-name: "INGRESS_AFFINITY_ID"
+    nginx.ingress.kubernetes.io/session-cookie-expires: "172800"
+    nginx.ingress.kubernetes.io/session-cookie-max-age: "172800"
+</code></pre>
+<h3>3. Rate Limiting</h3>
+<p>Protects upstream services against cascading failure and resource exhaustion:</p>
+<pre><code class="language-yaml">metadata:
+  annotations:
+    # Allow a maximum of 50 requests per minute from a single client IP
+    nginx.ingress.kubernetes.io/limit-rps: "50"
+    # Allow bursts of up to 100 requests before rejecting with HTTP 429
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "2"
+</code></pre>
+<h2 id="section-14-13-ingress-security-best-practices">13. Ingress Security Best Practices</h2>
+<p>The Ingress Controller is the internet-facing perimeter of your cluster. Compromise at this layer allows attackers to pivot directly into the internal network.</p>
+<figure data-file="diagram-12.png" data-marker="FIGURE 15 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-12.png"><img alt="Ingress Security Best Practices (flow diagram). Shows Perimeter Edge Defense; Cloud WAF / DDoS Mitigation (Cloudflare / AWS Shield); Client IP Filtering / Geo-Blocking; Ingress Controller Hardening." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-12.png"/></a><figcaption><p data-caption="">Figure 15. Ingress Security Best Practices (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-12.png">Download diagram-12.png</a><details><summary>Alt text</summary><p>Ingress Security Best Practices (flow diagram). Shows Perimeter Edge Defense; Cloud WAF / DDoS Mitigation (Cloudflare / AWS Shield); Client IP Filtering / Geo-Blocking; Ingress Controller Hardening.</p></details></div></figcaption></figure>
+
+<h3>Production Security Hardening Checklist</h3>
+<ul>
+<li>[ ] <strong>Enforce TLS 1.2+ Only:</strong> Disable insecure SSLv3, TLS 1.0, and TLS 1.1. Restrict ciphers to modern AEAD suites (e.g., <code>ECDHE-ECDSA-AES128-GCM-SHA256</code>).</li>
+<li>[ ] <strong>Disable Insecure Annotation Snippets:</strong> Prevent CVE-2021-25742 / CVE-2022-4886 (Arbitrary configuration injection in <code>ingress-nginx</code>). Ensure <code>--annotation-value-word-blocklist</code> and <code>--enable-annotation-validation</code> are enabled on the controller daemon.</li>
+<li>[ ] <strong>Restrict Controller RBAC:</strong> Never grant the Ingress Controller's ServiceAccount cluster-admin permissions. Restrict access strictly to read secrets, configmaps, services, endpoints, and ingressclasses.</li>
+<li>[ ] <strong>Strict Client Request Body Limits:</strong> Default to 1MB or 10MB (<code>nginx.ingress.kubernetes.io/proxy-body-size: "10m"</code>). Uncapped body limits expose the proxy to out-of-memory (OOM) denial-of-service attacks.</li>
+<li>[ ] <strong>Implement Pod NetworkPolicies:</strong> Apply Kubernetes <code>NetworkPolicy</code> objects ensuring the Ingress Controller can <strong>only</strong> reach authorized microservice ports, and blocking arbitrary lateral movement across namespaces.</li>
+</ul>
+<h2 id="section-15-14-observability-monitoring">14. Observability &amp; Monitoring</h2>
+<p>High-performance SRE operations require comprehensive instrumentation based on the <strong>RED Method</strong> (Rate, Errors, Duration).</p>
+<figure data-file="diagram-13.png" data-marker="FIGURE 16 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-13.png"><img alt="Observability &amp; Monitoring (flow diagram). Shows Ingress Controller Pods; Prometheus Server; Grafana SRE Dashboard; Alertmanager (PagerDuty)." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-13.png"/></a><figcaption><p data-caption="">Figure 16. Observability &amp; Monitoring (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-13.png">Download diagram-13.png</a><details><summary>Alt text</summary><p>Observability &amp; Monitoring (flow diagram). Shows Ingress Controller Pods; Prometheus Server; Grafana SRE Dashboard; Alertmanager (PagerDuty).</p></details></div></figcaption></figure>
+
+<h3>Critical SRE Prometheus Metrics (PromQL)</h3>
+<h4>1. Inbound Request Rate (Requests Per Second)</h4>
+<pre><code class="language-promql">sum(rate(nginx_ingress_controller_requests[2m])) by (ingress, status)
+</code></pre>
+<h4>2. HTTP 5xx Error Rate Ratio (SLI Metric)</h4>
+<pre><code class="language-promql">sum(rate(nginx_ingress_controller_requests{status=~"5.*"}[2m])) 
+/ 
+sum(rate(nginx_ingress_controller_requests[2m])) * 100
+</code></pre>
+<h4>3. P99 Request Latency (Duration)</h4>
+<pre><code class="language-promql">histogram_quantile(0.99, sum(rate(nginx_ingress_controller_request_duration_seconds_bucket[5m])) by (le, ingress))
+</code></pre>
+<h4>4. Active Connections &amp; Keepalive Pools</h4>
+<pre><code class="language-promql">sum(nginx_ingress_controller_nginx_process_connections) by (state)
+</code></pre>
+<h3>Production Structured Access Log Format</h3>
+<p>Configure the controller to output raw structured JSON to stdout for ingestion into Elasticsearch/OpenSearch/Loki:</p>
+<pre><code class="language-json">{
+  "timestamp": "2026-11-20T08:55:02.124Z",
+  "client_ip": "203.0.113.195",
+  "x_forwarded_for": "203.0.113.195, 10.0.1.5",
+  "host": "api.company.com",
+  "request_method": "POST",
+  "uri": "/v1/transactions",
+  "status": 200,
+  "request_length": 1420,
+  "bytes_sent": 842,
+  "request_time": 0.042,
+  "upstream_response_time": 0.038,
+  "upstream_addr": "10.244.2.18:8080",
+  "ssl_protocol": "TLSv1.3",
+  "ssl_cipher": "TLS_AES_256_GCM_SHA384"
+}
+</code></pre>
+<h2 id="section-16-15-troubleshooting-incident-response-runbook">15. Troubleshooting &amp; Incident Response Runbook</h2>
+<p>When an edge incident occurs, SREs must systematically isolate whether the failure resides in DNS, Cloud Load Balancer, Ingress Controller, Service definition, or Backend Pods.</p>
+<figure data-file="diagram-14.png" data-marker="FIGURE 17 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-14.png"><img alt="Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Incident Alert Triggered; Execute: curl -kv https://host.com/path; Diagnose: DNS, Cloud LB, Security Groups, Node Firewalls; Diagnose: Host/Path Mismatch, IngressClass Missing." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-14.png"/></a><figcaption><p data-caption="">Figure 17. Troubleshooting &amp; Incident Response Runbook (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-14.png">Download diagram-14.png</a><details><summary>Alt text</summary><p>Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows Incident Alert Triggered; Execute: curl -kv https://host.com/path; Diagnose: DNS, Cloud LB, Security Groups, Node Firewalls; Diagnose: Host/Path Mismatch, IngressClass Missing.</p></details></div></figcaption></figure>
+
+<h3>Troubleshooting Matrix</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Symptom</th>
+<th style="text-align:left">Root Cause</th>
+<th style="text-align:left">Diagnosis Command</th>
+<th style="text-align:left">Immediate Remediation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>HTTP 404 Not Found</strong></td>
+<td style="text-align:left">Request does not match any configured <code>host</code> or <code>path</code> rule, or wrong <code>ingressClassName</code>.</td>
+<td style="text-align:left"><code>kubectl describe ingress &lt;name&gt;</code>&lt;br&gt;<code>kubectl logs -n &lt;controller-ns&gt; &lt;pod&gt;</code></td>
+<td style="text-align:left">Verify <code>spec.rules.host</code> matches client <code>Host:</code> header; check path prefix slashes; verify <code>spec.ingressClassName</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HTTP 502 Bad Gateway</strong></td>
+<td style="text-align:left">Controller reached worker node or Pod IP, but connection was refused (port closed, app crashed).</td>
+<td style="text-align:left"><code>kubectl get endpointslices</code>&lt;br&gt;<code>kubectl logs &lt;pod-name&gt;</code></td>
+<td style="text-align:left">Verify <code>service.port.number</code> matches target container port; ensure backend process is listening on <code>0.0.0.0</code>, not <code>127.0.0.1</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HTTP 503 Service Unavailable</strong></td>
+<td style="text-align:left">Controller found <strong>zero</strong> healthy endpoints behind the Service.</td>
+<td style="text-align:left"><code>kubectl describe svc &lt;svc-name&gt;</code>&lt;br&gt;<code>kubectl get pods -l app=&lt;selector&gt;</code></td>
+<td style="text-align:left">Fix failing Pod readiness probes (<code>readinessProbe</code>); verify Service <code>spec.selector</code> matches Pod <code>metadata.labels</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Connection Timeout</strong></td>
+<td style="text-align:left">Network packet dropped before reaching Ingress Controller.</td>
+<td style="text-align:left"><code>traceroute &lt;ip&gt;</code>&lt;br&gt;<code>kubectl get svc -n &lt;controller-ns&gt;</code></td>
+<td style="text-align:left">Check Cloud Load Balancer target group health; review AWS Security Groups / VPC Route Tables.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SSL Handshake Failure</strong></td>
+<td style="text-align:left">Client rejected server certificate or SNI mismatch.</td>
+<td style="text-align:left"><code>openssl s_client -connect &lt;host&gt;:443 -servername &lt;host&gt;</code></td>
+<td style="text-align:left">Verify Kubernetes TLS secret validity (<code>cert-manager</code> status); confirm certificate SAN matches domain.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-17-16-performance-reliability">16. Performance &amp; Reliability</h2>
+<p>Running Ingress at enterprise scale (50,000+ requests/sec) requires tuning Linux kernel parameters, proxy connection pooling, and autoscaling.</p>
+<figure data-file="diagram-15.png" data-marker="FIGURE 18 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-15.png"><img alt="Performance &amp; Reliability (flow diagram). Shows High Availability Deployment; PodDisruptionBudget (minAvailable: 2); HorizontalPodAutoscaler (CPU / Conns / RPS); TopologySpreadConstraints (Spread across Availability Zones)." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-15.png"/></a><figcaption><p data-caption="">Figure 18. Performance &amp; Reliability (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-15.png">Download diagram-15.png</a><details><summary>Alt text</summary><p>Performance &amp; Reliability (flow diagram). Shows High Availability Deployment; PodDisruptionBudget (minAvailable: 2); HorizontalPodAutoscaler (CPU / Conns / RPS); TopologySpreadConstraints (Spread across Availability Zones).</p></details></div></figcaption></figure>
+
+<h3>1. High Availability Configuration</h3>
+<pre><code class="language-yaml">apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ingress-controller-pdb
+  namespace: ingress-nginx
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: controller
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ingress-controller-hpa
+  namespace: ingress-nginx
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ingress-nginx-controller
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+</code></pre>
+<h3>2. Zero-Downtime Rolling Deployments</h3>
+<p>When an Ingress Controller pod terminates, external load balancers and kube-proxy take several seconds to deregister the pod IP. Without a <code>preStop</code> hook, in-flight connections drop immediately:</p>
+<pre><code class="language-yaml">lifecycle:
+  preStop:
+    exec:
+      # Sleep allows upstream load balancers to register unhealthiness before process stops
+      command: ["/bin/sh", "-c", "sleep 15; /usr/local/nginx/sbin/nginx -s quit"]
+</code></pre>
+<h2 id="section-18-17-production-reference-architecture">17. Production Reference Architecture</h2>
+<p>The diagram below details an enterprise-grade multi-AZ production topology with clear separation between the <strong>Data Plane</strong> (traffic processing) and the <strong>Control Plane</strong> (configuration lifecycle).</p>
+<figure data-file="diagram-16.png" data-marker="FIGURE 19 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-16.png"><img alt="Production Reference Architecture (flow diagram). Shows Edge Internet Traffic; Public Client Request; Cloudflare / Fastly CDN &amp; WAF; Amazon Route53 (Latency-based DNS)." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-16.png"/></a><figcaption><p data-caption="">Figure 19. Production Reference Architecture (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-16.png">Download diagram-16.png</a><details><summary>Alt text</summary><p>Production Reference Architecture (flow diagram). Shows Edge Internet Traffic; Public Client Request; Cloudflare / Fastly CDN &amp; WAF; Amazon Route53 (Latency-based DNS).</p></details></div></figcaption></figure>
+
+<h2 id="section-19-18-kubernetes-ingress-vs-gateway-api">18. Kubernetes Ingress vs. Gateway API</h2>
+<p>The <strong>Gateway API</strong> (<code>gateway.networking.k8s.io</code>) is the next-generation Kubernetes standard, designed to address fundamental structural limitations of the legacy Ingress API.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>DIMENSION</th>
+<th>TRADITIONAL INGRESS API</th>
+<th>MODERN GATEWAY API</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API Group</td>
+<td><code>networking.k8s.io/v1</code></td>
+<td><code>gateway.networking.k8s.io/v1</code></td>
+</tr>
+<tr>
+<td>Personas / Ownership</td>
+<td>Single monolithic file (All-in-one)</td>
+<td>Separated: Infra, Ops, App Developer</td>
+</tr>
+<tr>
+<td>Protocols Supported</td>
+<td>HTTP, HTTPS (L7 only)</td>
+<td>HTTP, HTTPS, gRPC, TCP, UDP, TLS</td>
+</tr>
+<tr>
+<td>Advanced Routing</td>
+<td>Custom non-standard annotations</td>
+<td>Core spec (Canary, Headers, Redirects)</td>
+</tr>
+<tr>
+<td>Portability</td>
+<td>Vendor lock-in via annotations</td>
+<td>100% portable across controllers</td>
+</tr>
+<tr>
+<td>Multi-Namespace</td>
+<td>Backends must reside in same namespace</td>
+<td>Cross-namespace routing via ReferenceGrant</td>
+</tr>
+</tbody>
+</table></div>
+<h3>The Three Personas of Gateway API</h3>
+<figure data-file="diagram-17.png" data-marker="FIGURE 20 PNG"><a href="../../assets/kubernetes-ingress-guide/diagram-17.png"><img alt="The Three Personas of Gateway API (flow diagram). Shows Infrastructure Provider; GatewayClass (e.g., envoy-gateway); Cluster Platform Operator; Gateway (Edge IP, Ports 80/443, TLS Secrets)." loading="lazy" src="../../assets/kubernetes-ingress-guide/diagram-17.png"/></a><figcaption><p data-caption="">Figure 20. The Three Personas of Gateway API (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/kubernetes-ingress-guide/diagram-17.png">Download diagram-17.png</a><details><summary>Alt text</summary><p>The Three Personas of Gateway API (flow diagram). Shows Infrastructure Provider; GatewayClass (e.g., envoy-gateway); Cluster Platform Operator; Gateway (Edge IP, Ports 80/443, TLS Secrets).</p></details></div></figcaption></figure>
+
+<h3>Side-by-Side YAML Comparison</h3>
+<h4>Traditional Ingress Manifest</h4>
+<pre><code class="language-yaml">apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: store-ingress
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: store.company.com
+      http:
+        paths:
+          - path: /products
+            pathType: Prefix
+            backend:
+              service:
+                name: product-service
+                port:
+                  number: 8080
+</code></pre>
+<h4>Equivalent Gateway API Declarations</h4>
+<pre><code class="language-yaml"># Step 1: Managed by Platform SRE (Cluster Edge Gateway)
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: prod-edge-gateway
+  namespace: platform-ingress
+spec:
+  gatewayClassName: eg
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: "store.company.com"
+      tls:
+        certificateRefs:
+          - name: store-company-tls
+---
+# Step 2: Managed by Application Team (Routing Rule)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: product-route
+  namespace: team-store
+spec:
+  parentRefs:
+    - name: prod-edge-gateway
+      namespace: platform-ingress
+  hostnames:
+    - "store.company.com"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /products
+      backendRefs:
+        - name: product-service
+          port: 8080
+</code></pre>
+<h2 id="section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Anti-Pattern</th>
+<th style="text-align:left">Operational Consequence</th>
+<th style="text-align:left">Architectural Mitigation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Missing Ingress Controller</strong></td>
+<td style="text-align:left">Ingress manifests deploy cleanly with <code>kubectl</code>, but no external address is assigned and no ports open.</td>
+<td style="text-align:left">Ensure an Ingress Controller deployment is active and bound via <code>IngressClass</code>.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Cross-Namespace Service Routing</strong></td>
+<td style="text-align:left">Ingress attempts to point to a service in another namespace (<code>backend.service.name: svc.other-ns</code>), resulting in silent routing failures.</td>
+<td style="text-align:left">Kubernetes Ingress spec restricts backends to the <strong>same namespace</strong>. Use Gateway API with <code>ReferenceGrant</code> for cross-namespace routing.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Port Misalignment</strong></td>
+<td style="text-align:left">Ingress specifies <code>service.port.number: 80</code>, but the Service exposes <code>8080</code>, leading to immediate <code>502 Bad Gateway</code> errors.</td>
+<td style="text-align:left">Match Ingress <code>backend.service.port</code> to the <code>port</code> declared on the <code>Service</code> definition (not container's <code>targetPort</code>).</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Overuse of Fragile Annotations</strong></td>
+<td style="text-align:left">Cluttering Ingress with dozens of vendor-specific regex or Lua injection annotations causes breaks during controller upgrades.</td>
+<td style="text-align:left">Standardize routing logic or transition to Gateway API for native, portable routing specifications.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Single Replica Controller in Production</strong></td>
+<td style="text-align:left">Node drain or controller crash causes an outage for the entire cluster's ingress traffic.</td>
+<td style="text-align:left">Always run at least 3 replicas of the Ingress Controller with Pod Disruption Budgets (<code>minAvailable: 2</code>) and zone anti-affinity.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Unbounded Request Body Sizes</strong></td>
+<td style="text-align:left">Missing <code>proxy-body-size</code> annotation allows large client uploads to trigger OOM kills on controller pods.</td>
+<td style="text-align:left">Explicitly enforce global and per-ingress request body size ceilings (e.g., 5MB - 10MB).</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-21-20-sre-production-readiness-checklist">20. SRE Production Readiness Checklist</h2>
+<p>Before deploying any Ingress or Ingress Controller into production, verify every criterion below:</p>
+<h3>1. Networking &amp; Traffic Routing</h3>
+<ul>
+<li>[ ] DNS <code>A</code> or <code>CNAME</code> records point to the Cloud Load Balancer with appropriate TTL (≤ 300s).</li>
+<li>[ ] <code>spec.ingressClassName</code> is explicitly declared; no reliance on deprecated annotations.</li>
+<li>[ ] All target backend Services exist in the same namespace as the Ingress resource.</li>
+<li>[ ] Endpoints are verified healthy: <code>kubectl get endpointslices -l kubernetes.io/service-name=&lt;svc&gt;</code>.</li>
+</ul>
+<h3>2. TLS &amp; Cryptographic Security</h3>
+<ul>
+<li>[ ] TLS certificate is valid, not expired, and contains exact matching SAN hostnames.</li>
+<li>[ ] Automated renewal is configured via <code>cert-manager</code> with alert notifications on renewal failure.</li>
+<li>[ ] HTTP-to-HTTPS redirect (<code>ssl-redirect: "true"</code>) is strictly enforced at the edge.</li>
+<li>[ ] HSTS (HTTP Strict Transport Security) header is injected (<code>max-age=31536000; includeSubDomains</code>).</li>
+</ul>
+<h3>3. High Availability &amp; Resilience</h3>
+<ul>
+<li>[ ] Ingress Controller runs at least <strong>3 replicas</strong> distributed across separate Availability Zones.</li>
+<li>[ ] <code>PodDisruptionBudget</code> is configured with <code>minAvailable: 2</code> or <code>maxUnavailable: 1</code>.</li>
+<li>[ ] Horizontal Pod Autoscaler (HPA) is configured based on CPU and request latency metrics.</li>
+<li>[ ] <code>preStop</code> sleep hook is configured to eliminate packet drops during rolling updates.</li>
+</ul>
+<h3>4. Observability &amp; Alerting</h3>
+<ul>
+<li>[ ] Prometheus metrics are scraped from controller endpoint (port 10254 or equivalent).</li>
+<li>[ ] Real-time Grafana dashboard tracking <strong>RED metrics</strong> (Rate, Errors, Duration) is active.</li>
+<li>[ ] PagerDuty alerts configured for 5xx error rate spikes (&gt; 1% for 3 minutes) and elevated P99 latency.</li>
+<li>[ ] JSON-formatted access logging is routed to centralized SIEM / log analytics.</li>
+</ul>
+<h3>5. Perimeter Security</h3>
+<ul>
+<li>[ ] Cloud WAF / DDoS shield is placed in front of the external load balancer.</li>
+<li>[ ] Maximum request body size is explicitly constrained (<code>proxy-body-size</code>).</li>
+<li>[ ] Rate limiting is enforced on sensitive endpoints (e.g., <code>/login</code>, <code>/auth</code>, <code>/checkout</code>).</li>
+<li>[ ] NetworkPolicy restricts controller egress strictly to backend workload pods.</li>
+</ul>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

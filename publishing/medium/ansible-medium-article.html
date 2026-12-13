@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ansible in Practice: Agentless Automation and Idempotent Playbooks</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../ANSIBLE_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Ansible in Practice: Agentless Automation and Idempotent Playbooks</h1>
+    <p class="lede" id="subtitle">Use inventories, modules, handlers, and Vault to build repeatable infrastructure automation.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-agentless-execution">Agentless execution</a></li><li><a href="#section-2-how-a-playbook-runs">How a playbook runs</a></li><li><a href="#section-3-idempotency-and-handlers">Idempotency and handlers</a></li><li><a href="#section-4-anatomy-of-a-production-playbook">Anatomy of a production playbook</a></li><li><a href="#section-5-managing-secrets-with-ansible-vault">Managing secrets with Ansible Vault</a></li><li><a href="#section-6-tuning-ssh-connections-and-parallelism">Tuning SSH connections and parallelism</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+    <article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/ansible-medium-article/cover.png"><img alt="Ansible — Repeatable server automation. Control node → SSH transport → Managed hosts." loading="lazy" src="../../assets/ansible-medium-article/cover.png"/></a><figcaption><div class="image-meta"><a download="" href="../../assets/ansible-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>Ansible — Repeatable server automation. Control node → SSH transport → Managed hosts.</p></details></div></figcaption></figure>
+<p>A shell script that works on three servers can become difficult to rerun safely as the fleet grows.</p>
+<p>For example, a script that appends to a configuration file and restarts the service will repeat both operations every time unless you write explicit state checks.</p>
+<p><strong>Ansible modules can describe a desired state.</strong> Idempotent modules compare that state with the current configuration and apply changes when needed.</p>
+<h2 id="section-1-agentless-execution">Agentless execution</h2>
+<p>The control node connects to managed systems using a connection plugin. A typical Linux setup uses SSH and runs Ansible modules with the target’s Python interpreter.</p>
+<figure data-file="illustration-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/ansible-medium-article/illustration-01.png"><img alt="Agent-based (Puppet/Chef) vs. Ansible" loading="lazy" src="../../assets/ansible-medium-article/illustration-01.png"/></a><figcaption><p data-caption="">Figure 1. Agent-based (Puppet/Chef) vs. Ansible.</p><div class="image-meta"><a download="" href="../../assets/ansible-medium-article/illustration-01.png">Download illustration-01.png</a><details><summary>Alt text</summary><p>Agent-based (Puppet/Chef) vs. Ansible</p></details></div></figcaption></figure>
+
+<p>With Ansible, you don't install an agent daemon on your servers. You don’t have to update background services or worry about daemon crashes.</p>
+<p>If your target machine has <strong>SSH</strong> and <strong>Python 3</strong> installed (which virtually every modern Linux distro has out of the box), you are ready to automate.</p>
+<h2 id="section-2-how-a-playbook-runs">How a playbook runs</h2>
+<p>Ansible coordinates module execution from the control node. The sequence below describes a typical SSH-based run with a Python module.</p>
+<p>When you run a playbook, Ansible:</p>
+<ol>
+<li><strong>Generates Code:</strong> Synthesizes a dedicated, standalone Python script for each task on your local control machine.</li>
+<li><strong>Uploads Over SSH:</strong> Copies that script into a temporary sandbox folder on the target node (<code>~/.ansible/tmp/</code>).</li>
+<li><strong>Executes &amp; Captures:</strong> Runs the script using the target’s local Python interpreter, captures standard output as structured JSON (<code>changed: true/false</code>), and returns the result.</li>
+<li><strong>Self-Cleans:</strong> Instantly deletes the temporary files.</li>
+</ol>
+<figure data-file="illustration-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/ansible-medium-article/illustration-02.png"><img alt="How a playbook runs" loading="lazy" src="../../assets/ansible-medium-article/illustration-02.png"/></a><figcaption><p data-caption="">Figure 2. How a playbook runs.</p><div class="image-meta"><a download="" href="../../assets/ansible-medium-article/illustration-02.png">Download illustration-02.png</a><details><summary>Alt text</summary><p>How a playbook runs</p></details></div></figcaption></figure>
+
+<p>Because of this design, Ansible runs fast, leaves zero residual bloat on your systems, and provides consistent, structured execution feedback.</p>
+<h2 id="section-3-idempotency-and-handlers">Idempotency and handlers</h2>
+<p>In mathematics and computer science, an operation is <strong>idempotent</strong> if applying it multiple times produces the exact same result as applying it once.</p>
+<figure data-file="illustration-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/ansible-medium-article/illustration-03.png"><img alt="Idempotency and handlers" loading="lazy" src="../../assets/ansible-medium-article/illustration-03.png"/></a><figcaption><p data-caption="">Figure 3. Idempotency and handlers.</p><div class="image-meta"><a download="" href="../../assets/ansible-medium-article/illustration-03.png">Download illustration-03.png</a><details><summary>Alt text</summary><p>Idempotency and handlers</p></details></div></figcaption></figure>
+
+<h3>Restarting a service with a handler</h3>
+<p>What if you only want to restart your web server when the configuration file actually changes?</p>
+<p>In Bash, you'd write fragile <code>diff</code> commands or blindly restart the service every single time. In Ansible, you use a <strong>Handler</strong>:</p>
+<pre><code class="language-yaml">tasks:
+  - name: Deploy hardened NGINX configuration
+    ansible.builtin.template:
+      src: nginx.conf.j2
+      dest: /etc/nginx/nginx.conf
+    notify: Restart NGINX
+
+handlers:
+  - name: Restart NGINX
+    ansible.builtin.systemd:
+      name: nginx
+      state: restarted
+</code></pre>
+<p>The template task notifies the handler when it reports a change. If it reports <code>ok</code>, this task does not trigger a restart.</p>
+<h2 id="section-4-anatomy-of-a-production-playbook">Anatomy of a production playbook</h2>
+<p>This playbook shows how to apply configuration changes in batches.</p>
+<pre><code class="language-yaml">---
+- name: Configure Secure Production Edge Nodes
+  hosts: webservers
+  become: true             # Escalate to root via sudo
+  serial: "50%"            # Upgrade 50% of the fleet at a time (Rolling deployment!)
+
+  vars:
+    http_port: 80
+    max_clients: 4096
+
+  tasks:
+    # 1. Always use Fully Qualified Collection Names (FQCN)
+    - name: Ensure NGINX and security packages are installed
+      ansible.builtin.package:
+        name:
+          - nginx
+          - ufw
+        state: present
+
+    # 2. Safety Net: Validate configuration before copying it live!
+    - name: Template production NGINX configuration
+      ansible.builtin.template:
+        src: nginx.conf.j2
+        dest: /etc/nginx/nginx.conf
+        validate: "nginx -t -c %s"    # Rejects bad syntax before it breaks production
+      notify: Reload NGINX
+
+    # 3. Ensure the service is enabled on boot and running
+    - name: Ensure NGINX is running
+      ansible.builtin.systemd:
+        name: nginx
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Reload NGINX
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+</code></pre>
+<h3>Three Rules to Level Up Your Playbooks:</h3>
+<ol>
+<li><strong>Never use generic module names:</strong> Use <code>ansible.builtin.package</code> instead of <code>apt</code> or <code>yum</code>. It makes your playbooks portable across Debian, Ubuntu, Rocky Linux, and Fedora.</li>
+<li><strong>Always use <code>validate:</code>:</strong> For services like NGINX, Apache, or <code>sshd</code>, the <code>validate:</code> parameter checks your syntax in a temp file <em>before</em> overwriting the live file. A broken syntax error will abort the task cleanly instead of taking down your live server!</li>
+<li><strong>Batch your rollouts with <code>serial:</code>:</strong> Don't hit 100 servers at the exact same second. Use <code>serial: "25%"</code> to roll updates out in safe waves.</li>
+</ol>
+<h2 id="section-5-managing-secrets-with-ansible-vault">Managing secrets with Ansible Vault</h2>
+<p>Never, ever commit passwords, private keys, or API tokens into a Git repository.</p>
+<p>Ansible provides <strong>Ansible Vault</strong>, an integrated AES-256 encryption engine:</p>
+<pre><code class="language-bash"># Encrypt an individual sensitive string directly into your YAML
+ansible-vault encrypt_string 'MySuperSecretDBPassword!' --name 'db_password'
+</code></pre>
+<p>Output:</p>
+<pre><code class="language-yaml">db_password: !vault |
+          $ANSIBLE_VAULT;1.1;AES256
+          3664656166316238643864383132646237626131333734616263383461323334
+          6538393963663738396531383561343763363363346261313363323061326630
+</code></pre>
+<p>You can commit this encrypted block safely to GitHub. When running the playbook, just provide the vault password or hook it up to AWS Secrets Manager or HashiCorp Vault.</p>
+<h2 id="section-6-tuning-ssh-connections-and-parallelism">Tuning SSH connections and parallelism</h2>
+<p>If you think Ansible is slow, chances are your configuration is running on 2015 defaults.</p>
+<p>Add these three lines to your <code>ansible.cfg</code> to supercharge performance:</p>
+<pre><code class="language-ini">[defaults]
+forks = 30           # Run 30 parallel connections instead of the default 5!
+
+[ssh_connection]
+pipelining = True    # Stream Python code directly to memory; eliminate multi-hop SSH
+ssh_args = -o ControlMaster=auto -o ControlPersist=60m
+</code></pre>
+<ul>
+<li><strong><code>ControlMaster</code>:</strong> Reuses the same background SSH connection socket across all tasks instead of tearing down and negotiating new handshakes.</li>
+<li><strong><code>pipelining = True</code>:</strong> Cuts the number of network roundtrips per task from 4 down to 1.</li>
+</ul>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>Ansible isn’t just a tool; it’s a discipline that eliminates manual toil:</p>
+<ul>
+<li><strong>Treat configuration as code:</strong> Store your playbooks in Git, lint them with <code>ansible-lint</code>, and test them in CI with Molecule.</li>
+<li><strong>Embrace idempotency:</strong> If running your playbook twice produces red or yellow changes on the second run, investigate why.</li>
+<li><strong>Keep it simple:</strong> Avoid over-engineering complex bash one-liners inside <code>shell:</code> tasks when dedicated Ansible modules already exist.</li>
+</ul>
+<p><em>What’s the craziest configuration drift bug you've ever had to troubleshoot in production? Let me know in the comments!</em></p>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

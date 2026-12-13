@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Opik Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../OPIK_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Opik Enterprise Guide</h1>
+    
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-executive-overview">1. Executive Overview</a></li><li><a href="#section-3-2-architecture-core-engine-deep-dive">2. Architecture &amp; Core Engine Deep Dive</a></li><li><a href="#section-4-3-tracing-hierarchy-projects-traces-spans">3. Tracing Hierarchy: Projects, Traces &amp; Spans</a></li><li><a href="#section-5-4-automated-framework-integrations">4. Automated Framework Integrations</a></li><li><a href="#section-6-5-token-usage-real-time-cost-engine">5. Token Usage &amp; Real-Time Cost Engine</a></li><li><a href="#section-7-6-llm-as-a-judge-metric-evaluators">6. LLM-as-a-Judge &amp; Metric Evaluators</a></li><li><a href="#section-8-7-datasets-model-benchmarking">7. Datasets &amp; Model Benchmarking</a></li><li><a href="#section-9-8-prompt-versioning-dynamic-pulls">8. Prompt Versioning &amp; Dynamic Pulls</a></li><li><a href="#section-10-9-complete-production-pipeline-breakdown">9. Complete Production Pipeline Breakdown</a></li><li><a href="#section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</a></li><li><a href="#section-12-11-production-rag-retrieval-augmented-generation-observability">11. Production RAG (Retrieval-Augmented Generation) Observability</a></li><li><a href="#section-13-12-guardrails-pii-masking-security">12. Guardrails, PII Masking &amp; Security</a></li><li><a href="#section-14-13-high-throughput-cluster-scaling">13. High-Throughput Cluster Scaling</a></li><li><a href="#section-15-14-ci-cd-automated-evaluation-gates">14. CI/CD Automated Evaluation Gates</a></li><li><a href="#section-16-15-troubleshooting-incident-response-runbook">15. Troubleshooting &amp; Incident Response Runbook</a></li><li><a href="#section-17-16-real-time-production-alerting">16. Real-Time Production Alerting</a></li><li><a href="#section-18-17-governance-gdpr-air-gapped-mode">17. Governance, GDPR &amp; Air-Gapped Mode</a></li><li><a href="#section-19-18-architectural-comparison-opik-vs-competitors">18. Architectural Comparison: Opik vs. Competitors</a></li><li><a href="#section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</a></li><li><a href="#section-21-20-sre-production-readiness-checklist-for-genai">20. SRE Production Readiness Checklist for GenAI</a></li></ol></details>
+    <article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform Engineers, SREs, MLOps Engineers, AI/LLM Application Architects, Data Scientists</li>
+<li><strong>Target Engine</strong> — Opik (Comet ML Open Source v1.0+ / Python &amp; TypeScript SDKs)</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / GenAI &amp; LLM Observability</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p><strong>Opik</strong> is an open-source, enterprise-grade LLM observability, distributed tracing, and evaluation platform tailored for Generative AI applications, Retrieval-Augmented Generation (RAG) pipelines, and autonomous AI agents. Unlike traditional APM tools (Datadog, Prometheus) that only inspect CPU, memory, and HTTP status codes, Opik provides deep semantic visibility into token consumption, hallucination metrics, prompt drift, context precision, and automated LLM-as-a-Judge evaluations.</p>
+<h2 id="section-2-1-executive-overview">1. Executive Overview</h2>
+<h3>The Generative AI Black Box Crisis</h3>
+<p>Traditional software is deterministic: input <code>X</code> always yields output <code>Y</code>. If an HTTP endpoint returns status <code>200 OK</code>, APM tools mark the service as healthy.</p>
+<p>Generative AI breaks this entire operational model:</p>
+<ol>
+<li><strong>The Silent Failure Mode:</strong> An LLM can return an <code>HTTP 200 OK</code> in 180ms, but the payload contains a dangerous hallucination, toxic misinformation, or leaked internal database credentials.</li>
+<li><strong>Exploding Token Ingestion Costs:</strong> Without granular tracing, a buggy agent loop or un-optimized vector retrieval prompt can consume millions of OpenAI/Anthropic tokens in minutes.</li>
+<li><strong>Complex Multi-Step Agent Chains:</strong> In an autonomous agent or RAG pipeline, a failure could originate in the vector database query, the prompt template, the re-ranking model, or the final generation step.</li>
+</ol>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/opik-enterprise-guide/diagram-01.png"><img alt="The Generative AI Black Box Crisis (flow diagram). Shows Traditional APM (Datadog / Prometheus); User Prompt; LLM Microservice; OpenAI API." loading="lazy" src="../../assets/opik-enterprise-guide/diagram-01.png"/></a><figcaption><p data-caption="">Figure 1. The Generative AI Black Box Crisis (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opik-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The Generative AI Black Box Crisis (flow diagram). Shows Traditional APM (Datadog / Prometheus); User Prompt; LLM Microservice; OpenAI API.</p></details></div></figcaption></figure>
+
+<h2 id="section-3-2-architecture-core-engine-deep-dive">2. Architecture &amp; Core Engine Deep Dive</h2>
+<p>Opik operates as a cloud-native, distributed architecture optimized for high-speed analytical queries over massive text payloads and token vectors:</p>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/opik-enterprise-guide/diagram-02.png"><img alt="Architecture &amp; Core Engine Deep Dive (flow diagram). Shows Application Tier (Python / TypeScript SDKs); FastAPI Backend (@track); LangChain / LlamaIndex Agent; LiteLLM / Custom Python Worker." loading="lazy" src="../../assets/opik-enterprise-guide/diagram-02.png"/></a><figcaption><p data-caption="">Figure 2. Architecture &amp; Core Engine Deep Dive (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opik-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Architecture &amp; Core Engine Deep Dive (flow diagram). Shows Application Tier (Python / TypeScript SDKs); FastAPI Backend (@track); LangChain / LlamaIndex Agent; LiteLLM / Custom Python Worker.</p></details></div></figcaption></figure>
+
+<h3>Why ClickHouse for LLMOps?</h3>
+<p>LLM traces contain multi-megabyte payloads (system prompts, retrieved document chunks, embeddings, token metadata). Traditional relational databases (PostgreSQL/MySQL) buckle under high-concurrency trace writes. Opik leverages <strong>ClickHouse</strong>, an ultra-fast columnar analytical database capable of indexing and querying billions of LLM token spans with sub-second aggregate latency.</p>
+<h2 id="section-4-3-tracing-hierarchy-projects-traces-spans">3. Tracing Hierarchy: Projects, Traces &amp; Spans</h2>
+<p>Opik structures LLM telemetry into a clean three-tier hierarchy:</p>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/opik-enterprise-guide/diagram-03.png"><img alt="Tracing Hierarchy Projects Traces &amp; Spans (flow diagram). Shows Project: 'customer-support-agent'; Trace: End-to-End User Interaction (UUID: 7a8f-...); Root Span: Agent Execution (Total Duration: 1,840ms); Nested Execution Spans." loading="lazy" src="../../assets/opik-enterprise-guide/diagram-03.png"/></a><figcaption><p data-caption="">Figure 3. Tracing Hierarchy Projects Traces &amp; Spans (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opik-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>Tracing Hierarchy Projects Traces &amp; Spans (flow diagram). Shows Project: 'customer-support-agent'; Trace: End-to-End User Interaction (UUID: 7a8f-...); Root Span: Agent Execution (Total Duration: 1,840ms); Nested Execution Spans.</p></details></div></figcaption></figure>
+
+<ul>
+<li><strong>Trace:</strong> Represents the entire end-to-end user request or agent workflow.</li>
+<li><strong>Span:</strong> An individual atomic unit of work within a trace (e.g., embedding generation, database retrieval, prompt template rendering, API inference call).</li>
+<li><strong>Metadata &amp; Tags:</strong> Arbitrary key-value pairs (e.g., <code>user_tier: enterprise</code>, <code>environment: production</code>) attached to spans for slicing and dicing metrics.</li>
+</ul>
+<h2 id="section-5-4-automated-framework-integrations">4. Automated Framework Integrations</h2>
+<p>Opik provides drop-in integrations requiring zero custom tracing boilerplate:</p>
+<pre><code class="language-python"># 1. Automatic OpenAI SDK Tracing
+from opik.integrations.openai import track_openai
+import openai
+
+# Wraps client to automatically trace all completions, token usage, and latency
+client = track_openai(openai.OpenAI())
+
+response = client.chat.completions.create(
+    model="gpt-4o",
+    messages=[{"role": "user", "content": "Explain Kubernetes Ingress in one sentence."}]
+)
+</code></pre>
+<h3>Supported Native Integrations:</h3>
+<ul>
+<li><strong>LangChain &amp; LangGraph:</strong> Automatically instruments chains, tools, and agent graph states via native callbacks.</li>
+<li><strong>LlamaIndex:</strong> Captures query engines, retrievers, synthesizers, and node post-processors.</li>
+<li><strong>LiteLLM:</strong> Unified multi-model proxy logging across 100+ LLMs.</li>
+<li><strong>Anthropic / Bedrock / Groq:</strong> First-class provider wrapper support.</li>
+</ul>
+<h2 id="section-6-5-token-usage-real-time-cost-engine">5. Token Usage &amp; Real-Time Cost Engine</h2>
+<p>Model providers charge differently for prompt (input) tokens versus completion (output) tokens. Opik maintains an internal pricing registry to calculate costs in real-time:</p>
+<p><strong>Cost</strong> = (input tokens × input rate) + (output tokens × output rate).</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>MODEL</th>
+<th>INPUT TOKENS</th>
+<th>OUTPUT TOKENS</th>
+<th>TOTAL LATENCY</th>
+<th>CALCULATED COST ($)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>gpt-4o</code></td>
+<td>1,240</td>
+<td>180</td>
+<td>1,420 ms</td>
+<td>$0.00710</td>
+</tr>
+<tr>
+<td><code>claude-3-5-sonnet</code></td>
+<td>2,850</td>
+<td>410</td>
+<td>2,110 ms</td>
+<td>$0.01470</td>
+</tr>
+<tr>
+<td><code>llama-3-70b-groq</code></td>
+<td>890</td>
+<td>140</td>
+<td>280 ms</td>
+<td>$0.00069</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-7-6-llm-as-a-judge-metric-evaluators">6. LLM-as-a-Judge &amp; Metric Evaluators</h2>
+<p>Opik provides built-in evaluators that execute in offline batches or asynchronous production streams:</p>
+<figure data-file="diagram-04.png" data-marker="FIGURE 4 PNG"><a href="../../assets/opik-enterprise-guide/diagram-04.png"><img alt="LLM-as-a-Judge &amp; Metric Evaluators (flow diagram). Shows Completed Trace: Input + Context + Output; Opik Evaluator Engine (LLM-as-a-Judge); 1. Hallucination Metric (0.0 to 1.0); 2. Answer Relevance (Cosine Similarity &amp; Semantic Fit)." loading="lazy" src="../../assets/opik-enterprise-guide/diagram-04.png"/></a><figcaption><p data-caption="">Figure 4. LLM-as-a-Judge &amp; Metric Evaluators (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opik-enterprise-guide/diagram-04.png">Download diagram-04.png</a><details><summary>Alt text</summary><p>LLM-as-a-Judge &amp; Metric Evaluators (flow diagram). Shows Completed Trace: Input + Context + Output; Opik Evaluator Engine (LLM-as-a-Judge); 1. Hallucination Metric (0.0 to 1.0); 2. Answer Relevance (Cosine Similarity &amp; Semantic Fit).</p></details></div></figcaption></figure>
+
+<h3>Implementing an Automated Hallucination Metric</h3>
+<pre><code class="language-python">from opik.evaluation.metrics import HallucinationMetric
+
+# Evaluates whether the LLM output is grounded in the retrieved context
+evaluator = HallucinationMetric()
+
+score = evaluator.score(
+    input="Where is the company headquarters?",
+    context=["Our main corporate headquarters is located in Austin, Texas."],
+    output="The corporate headquarters is situated in Austin, Texas."
+)
+
+print(f"Hallucination Score: {score.value} | Reason: {score.reason}")
+# score.value == 0.0 (Grounded / Zero Hallucination)
+</code></pre>
+<h2 id="section-8-7-datasets-model-benchmarking">7. Datasets &amp; Model Benchmarking</h2>
+<p>Before deploying a prompt or model change to production, evaluate it against a golden dataset:</p>
+<pre><code class="language-python">import opik
+from opik.evaluation import evaluate
+from opik.evaluation.metrics import AnswerRelevanceMetric
+
+client = opik.Opik()
+
+# 1. Create or fetch a Golden Evaluation Dataset
+dataset = client.get_or_create_dataset(name="production-qa-golden-dataset")
+
+# 2. Define the LLM task function
+def llm_task(dataset_item):
+    return {"output": "Austin, Texas"}
+
+# 3. Execute comparative benchmark experiment
+experiment_results = evaluate(
+    dataset=dataset,
+    task=llm_task,
+    scoring_metrics=[AnswerRelevanceMetric()],
+    experiment_name="gpt-4o-vs-claude-35-benchmark"
+)
+</code></pre>
+<h2 id="section-9-8-prompt-versioning-dynamic-pulls">8. Prompt Versioning &amp; Dynamic Pulls</h2>
+<p>Hardcoding prompts inside application code is an anti-pattern. Opik allows developers to maintain version-controlled prompts with Jinja2 variable substitution:</p>
+<pre><code class="language-python">import opik
+
+client = opik.Opik()
+
+# 1. Fetch production-approved prompt template dynamically from Opik
+prompt = client.get_prompt(name="customer-support-system-prompt")
+
+# 2. Format with dynamic runtime variables
+formatted_prompt = prompt.format(
+    user_name="Alice",
+    company_name="Acme Corp"
+)
+</code></pre>
+<h2 id="section-10-9-complete-production-pipeline-breakdown">9. Complete Production Pipeline Breakdown</h2>
+<p>Below is a production-grade, hardened Python microservice demonstrating nested tracing, metadata injection, error tracking, and custom score logging.</p>
+<pre><code class="language-python">import os
+import opik
+from opik import track
+from openai import OpenAI
+
+# Initialize Opik Client pointing to self-hosted or cloud instance
+os.environ["OPIK_PROJECT_NAME"] = "enterprise-rag-gateway"
+client = OpenAI()
+
+@track(name="retrieve_context", capture_input=True)
+def retrieve_vector_chunks(query: str) -&gt; list[str]:
+    # Simulate Vector DB retrieval (Pinecone / Qdrant)
+    return [
+        "Kubernetes Ingress manages external Layer 7 HTTP/HTTPS routing to internal services.",
+        "An Ingress Controller is required to fulfill Ingress resources (e.g., NGINX, Envoy)."
+    ]
+
+@track(name="generate_answer", capture_input=True)
+def generate_llm_response(query: str, context: list[str]) -&gt; str:
+    system_prompt = f"Answer the user query based strictly on the context:\n" + "\n".join(context)
+    
+    response = client.chat.completions.create(
+        model="gpt-4o",
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": query}
+        ],
+        temperature=0.0
+    )
+    return response.choices[0].message.content
+
+@track(name="rag_pipeline_orchestrator")
+def execute_rag_pipeline(user_query: str, user_id: str) -&gt; dict:
+    # Attach runtime SRE metadata to the root trace
+    opik_context = opik.get_current_trace()
+    if opik_context:
+        opik_context.update(
+            tags=["production", "rag-v2"],
+            metadata={"user_id": user_id, "region": "us-east-1"}
+        )
+
+    # 1. Retrieve Knowledge Chunks
+    chunks = retrieve_vector_chunks(user_query)
+
+    # 2. Generate LLM Inference
+    answer = generate_llm_response(user_query, chunks)
+
+    # 3. Log Custom Business Metric Score
+    if opik_context:
+        opik_context.log_feedback_score(
+            name="context_retrieval_count",
+            value=len(chunks),
+            reason="Retrieved 2 relevant knowledge chunks from vector index."
+        )
+
+    return {"query": user_query, "answer": answer}
+
+if __name__ == "__main__":
+    result = execute_rag_pipeline("What is Kubernetes Ingress?", user_id="usr_8921")
+    print(f"Agent Output: {result['answer']}")
+</code></pre>
+<h2 id="section-11-10-hands-on-implementation-lab">10. Hands-On Implementation Lab</h2>
+<p>Deploy a complete self-hosted Opik observability stack locally using Docker Compose.</p>
+<h3>Step 1: Docker Compose Lab (<code>docker-compose.yml</code>)</h3>
+<pre><code class="language-yaml">version: '3.8'
+
+services:
+  # ClickHouse Columnar Analytical Storage Engine
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3-alpine
+    environment:
+      - CLICKHOUSE_USER=default
+      - CLICKHOUSE_PASSWORD=opik_secret
+    ports:
+      - "8123:8123" # HTTP API
+      - "9000:9000" # Native TCP
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+
+  # Redis Ingestion Queue
+  redis:
+    image: redis:7.2-alpine
+    ports:
+      - "6379:6379"
+
+  # Opik Backend API Engine
+  opik-backend:
+    image: cometml/opik-backend:latest
+    environment:
+      - CLICKHOUSE_HOST=clickhouse
+      - CLICKHOUSE_PORT=8123
+      - CLICKHOUSE_USER=default
+      - CLICKHOUSE_PASSWORD=opik_secret
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    ports:
+      - "5173:5173" # Web UI &amp; REST API
+    depends_on:
+      - clickhouse
+      - redis
+
+volumes:
+  clickhouse-data:
+</code></pre>
+<h3>Step 2: Launch the Stack</h3>
+<pre><code class="language-bash">docker compose up -d
+# Open your browser to http://localhost:5173 to access the Opik Dashboard!
+</code></pre>
+<h3>Step 3: Configure Local Python Environment</h3>
+<pre><code class="language-bash">pip install opik openai
+export OPIK_URL_OVERRIDE="http://localhost:5173/api"
+export OPIK_PROJECT_NAME="sre-local-lab"
+</code></pre>
+<h3>Step 4: Emit a Trace and View in Dashboard</h3>
+<p>Run the Python script from Section 9 and refresh <code>http://localhost:5173</code>. You will instantly see the trace hierarchy, token breakdown, and cost estimation!</p>
+<h3>Step 5: Cleanup</h3>
+<pre><code class="language-bash">docker compose down -v
+</code></pre>
+<h2 id="section-12-11-production-rag-retrieval-augmented-generation-observability">11. Production RAG (Retrieval-Augmented Generation) Observability</h2>
+<p>Debugging RAG requires evaluating both the <strong>Retrieval</strong> phase and the <strong>Generation</strong> phase separately:</p>
+<figure data-file="diagram-05.png" data-marker="FIGURE 5 PNG"><a href="../../assets/opik-enterprise-guide/diagram-05.png"><img alt="Production RAG (Retrieval-Augmented Generation) Observability (flow diagram). Shows User Query; 1. Retrieval Phase\n(Vector DB: Pinecone/Qdrant); Retrieval Metrics:\n- Context Relevance: Are chunks relevant?\n- Context Recall: Did we miss info?\n- Latency: &lt; 50ms; 2. Generation Phase\n(LLM: Claude / GPT-4)." loading="lazy" src="../../assets/opik-enterprise-guide/diagram-05.png"/></a><figcaption><p data-caption="">Figure 5. Production RAG (Retrieval-Augmented Generation) Observability (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opik-enterprise-guide/diagram-05.png">Download diagram-05.png</a><details><summary>Alt text</summary><p>Production RAG (Retrieval-Augmented Generation) Observability (flow diagram). Shows User Query; 1. Retrieval Phase\n(Vector DB: Pinecone/Qdrant); Retrieval Metrics:\n- Context Relevance: Are chunks relevant?\n- Context Recall: Did we miss info?\n- Latency: &lt; 50ms; 2. Generation Phase\n(LLM: Claude / GPT-4).</p></details></div></figcaption></figure>
+
+<h2 id="section-13-12-guardrails-pii-masking-security">12. Guardrails, PII Masking &amp; Security</h2>
+<p>Under GDPR and HIPAA compliance, raw customer PII (credit cards, Social Security numbers) must <strong>never be stored in trace payloads</strong>:</p>
+<pre><code class="language-python">import re
+from opik import track
+
+def sanitize_pii(text: str) -&gt; str:
+    # Redact email addresses and credit cards before telemetry emission
+    text = re.sub(r'[\w\.-]+@[\w\.-]+\.\w+', '[REDACTED_EMAIL]', text)
+    text = re.sub(r'\b\d{4}-\d{4}-\d{4}-\d{4}\b', '[REDACTED_CARD]', text)
+    return text
+
+@track(name="sanitized_prompt_step", transform_input=lambda x: {"prompt": sanitize_pii(x["prompt"])})
+def execute_safe_llm(prompt: str):
+    # Executes with sanitized trace logs
+    pass
+</code></pre>
+<h2 id="section-14-13-high-throughput-cluster-scaling">13. High-Throughput Cluster Scaling</h2>
+<p>When processing <strong>10,000+ LLM traces/second</strong>:</p>
+<ol>
+<li>
+<p><strong>Asynchronous Batching:</strong> Configure the Opik Python SDK to buffer traces in memory and flush over background daemon threads:</p>
+<pre><code class="language-python">import opik
+opik.configure(use_batching=True, batch_size=200, flush_interval=2.0)
+</code></pre>
+</li>
+<li>
+<p><strong>ClickHouse Partitioning:</strong> Ensure ClickHouse tables are partitioned by <code>toYYYYMM(timestamp)</code> with background TTL cleanup rules.</p>
+</li>
+</ol>
+<h2 id="section-15-14-ci-cd-automated-evaluation-gates">14. CI/CD Automated Evaluation Gates</h2>
+<p>Block pull requests in GitHub Actions if a prompt modification causes hallucination rates to increase or context precision to drop:</p>
+<pre><code class="language-yaml"># .github/workflows/eval-gate.yml
+name: "LLM Quality Gate"
+on: [pull_request]
+
+jobs:
+  evaluate-prompts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+
+      - name: Run Opik Benchmarking Suite
+        env:
+          OPIK_API_KEY: ${{ secrets.OPIK_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python -m pytest tests/test_llm_evaluations.py --assert-min-relevance=0.85 --assert-max-hallucination=0.05
+</code></pre>
+<h2 id="section-16-15-troubleshooting-incident-response-runbook">15. Troubleshooting &amp; Incident Response Runbook</h2>
+<figure data-file="diagram-06.png" data-marker="FIGURE 6 PNG"><a href="../../assets/opik-enterprise-guide/diagram-06.png"><img alt="Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows LLM Production Incident; Check: OPIK_URL_OVERRIDE, API Key, Redis Queue worker backlog; Check: Unbounded chat history loops; runaway agent reflection; Check: LLM-as-a-judge running synchronously instead of background async." loading="lazy" src="../../assets/opik-enterprise-guide/diagram-06.png"/></a><figcaption><p data-caption="">Figure 6. Troubleshooting &amp; Incident Response Runbook (flow diagram).</p><div class="image-meta"><a download="" href="../../assets/opik-enterprise-guide/diagram-06.png">Download diagram-06.png</a><details><summary>Alt text</summary><p>Troubleshooting &amp; Incident Response Runbook (flow diagram). Shows LLM Production Incident; Check: OPIK_URL_OVERRIDE, API Key, Redis Queue worker backlog; Check: Unbounded chat history loops; runaway agent reflection; Check: LLM-as-a-judge running synchronously instead of background async.</p></details></div></figcaption></figure>
+
+<h2 id="section-17-16-real-time-production-alerting">16. Real-Time Production Alerting</h2>
+<p>Configure webhooks in Opik to notify Slack or PagerDuty when:</p>
+<ul>
+<li><strong>Hallucination Rate</strong> exceeds <strong>5%</strong> over a 15-minute window.</li>
+<li><strong>Hourly Token Spend</strong> spikes above <strong>$150/hour</strong> (DDoS / loop detection).</li>
+<li><strong>Time To First Token (TTFT)</strong> degrades beyond <strong>2,500ms</strong>.</li>
+</ul>
+<h2 id="section-18-17-governance-gdpr-air-gapped-mode">17. Governance, GDPR &amp; Air-Gapped Mode</h2>
+<p>For financial and defense institutions, Opik can be deployed <strong>100% air-gapped</strong>:</p>
+<ul>
+<li>Self-host all images inside internal Kubernetes clusters via Helm.</li>
+<li>Zero outbound telemetry connections to external cloud providers.</li>
+<li>ClickHouse data stored on encrypted persistent volumes with strict IAM controls.</li>
+</ul>
+<h2 id="section-19-18-architectural-comparison-opik-vs-competitors">18. Architectural Comparison: Opik vs. Competitors</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>ATTRIBUTE</th>
+<th>OPIK (Comet ML)</th>
+<th>LANGSMITH</th>
+<th>ARIZE PHOENIX</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>License</td>
+<td><strong>100% Open-Source (Apache)</strong></td>
+<td>Proprietary SaaS (Paid)</td>
+<td>Open Source</td>
+</tr>
+<tr>
+<td>Self-Hosting</td>
+<td><strong>Trivial</strong> (Docker / K8s)</td>
+<td>Complex Enterprise Only</td>
+<td>Trivial</td>
+</tr>
+<tr>
+<td>Storage Engine</td>
+<td><strong>ClickHouse Columnar TSDB</strong></td>
+<td>Managed Proprietary Cloud</td>
+<td>In-Memory / SQLite</td>
+</tr>
+<tr>
+<td>Ecosystem Lock-in</td>
+<td><strong>Zero</strong> (Framework-Agnostic)</td>
+<td>LangChain Centric</td>
+<td>OpenInference</td>
+</tr>
+<tr>
+<td>Production Scale</td>
+<td><strong>Millions of Traces/sec</strong></td>
+<td>High (SaaS-managed)</td>
+<td>Moderate</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-20-19-common-mistakes-anti-patterns">19. Common Mistakes &amp; Anti-Patterns</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Anti-Pattern</th>
+<th style="text-align:left">Operational Risk</th>
+<th style="text-align:left">Architectural Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Running LLM Judges Synchronously</strong></td>
+<td style="text-align:left">Adds 3 seconds of latency to every end-user API request!</td>
+<td style="text-align:left">Run evaluations asynchronously via background queues.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Logging Unsanitized PII</strong></td>
+<td style="text-align:left">Violates GDPR/HIPAA compliance by storing credit cards in ClickHouse.</td>
+<td style="text-align:left">Use input/output sanitization transformers before tracing.</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Missing Project Isolation</strong></td>
+<td style="text-align:left">Staging, dev, and production traces mixed in a single project.</td>
+<td style="text-align:left">Separate by environment (<code>OPIK_PROJECT_NAME=app-production</code>).</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Untracked Model Temperature</strong></td>
+<td style="text-align:left">Non-reproducible benchmark experiments.</td>
+<td style="text-align:left">Always log hyperparameters (<code>temperature</code>, <code>top_p</code>) in span metadata.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-21-20-sre-production-readiness-checklist-for-genai">20. SRE Production Readiness Checklist for GenAI</h2>
+<p>Before promoting any GenAI, Agent, or RAG pipeline into production:</p>
+<h3>1. Instrumentation &amp; Telemetry</h3>
+<ul>
+<li>[ ] Root pipelines and child spans declare explicit <code>@track</code> decorators with descriptive names.</li>
+<li>[ ] Token usage, model identifiers, and hyperparameters are captured across all LLM inference calls.</li>
+<li>[ ] Asynchronous batching (<code>use_batching=True</code>) is active in high-throughput production workers.</li>
+</ul>
+<h3>2. Quality, Evaluation &amp; Guardrails</h3>
+<ul>
+<li>[ ] Automated evaluation gates check Hallucination and Relevance metrics in CI/CD before release.</li>
+<li>[ ] PII sanitization filters scrub credit cards, emails, and passwords from trace payloads.</li>
+<li>[ ] LLM-as-a-Judge evaluations run strictly in background asynchronous pipelines.</li>
+</ul>
+<h3>3. Reliability, Cost &amp; Storage</h3>
+<ul>
+<li>[ ] Hourly token cost alert thresholds are configured in Slack/PagerDuty.</li>
+<li>[ ] ClickHouse data retention policies (TTL) are active to manage storage consumption.</li>
+<li>[ ] Self-hosted Opik backend runs with multi-replica redundancy behind an internal load balancer.</li>
+</ul>
+
+    </article>
+
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>
