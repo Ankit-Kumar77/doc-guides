@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GitHub Beginner to Pro: Your First Commit, Pull Request, and Release</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../GITHUB_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">GitHub Beginner to Pro: Your First Commit, Pull Request, and Release</h1>
+    <p class="lede" id="subtitle">Practice the workflow in a private repository, then learn how reviews, releases, and branch rules help teams ship safely.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-1-understand-git-and-github">1. Understand Git and GitHub</a></li><li><a href="#section-2-2-create-your-first-repository-and-push">2. Create your first repository and push</a></li><li><a href="#section-3-3-open-a-pull-request">3. Open a pull request</a></li><li><a href="#section-4-4-sync-and-handle-conflicts">4. Sync and handle conflicts</a></li><li><a href="#section-5-5-tag-and-publish-a-release">5. Tag and publish a release</a></li><li><a href="#section-6-6-work-like-a-maintainer">6. Work like a maintainer</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+<article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/github-medium-article/cover.png"><img alt="GitHub workflow cover showing a branch, a pull request, and a release." loading="lazy" src="../../assets/github-medium-article/cover.png"></a><figcaption><div class="image-meta"><a download href="../../assets/github-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>GitHub workflow cover showing a branch, a pull request, and a release.</p></details></div></figcaption></figure>
+<p>You changed the README. Now you want a teammate to review it before it becomes part of the project. That small change is enough to practice the same workflow a team uses for an application release.</p>
+<h2 id="section-1-1-understand-git-and-github">1. Understand Git and GitHub</h2>
+<p>Git records changes in your local repository. GitHub hosts repositories and adds collaboration tools such as pull requests, issues, and reviews. A <strong>commit</strong> records a set of changes. A <strong>branch</strong> gives those commits a line of development, and a <strong>remote</strong> is a named connection to another repository. The conventional name for the first remote is <code>origin</code>.</p>
+<p>The working tree holds your current files. The staging area holds the changes for your next commit. <code>git diff</code> shows unstaged edits, while <code>git diff --staged</code> shows what you selected for the next commit.</p>
+<h2 id="section-2-2-create-your-first-repository-and-push">2. Create your first repository and push</h2>
+<p>Install Git and GitHub CLI, then authenticate with <code>gh auth login</code>. For the lab, choose GitHub.com and HTTPS, and allow <code>gh</code> to configure Git authentication when prompted. If Git asks for your author identity, set <code>user.name</code> and <code>user.email</code> with <code>git config</code>. Run the examples in Bash or Git Bash and use a new repository name you own.</p>
+<pre><code class="language-bash">mkdir github-workflow-lab
+cd github-workflow-lab
+git init -b main
+printf '# GitHub Workflow Lab\n' &gt; README.md
+git status --short
+git add README.md
+git diff --staged
+git commit -m &quot;Add project README&quot;
+gh repo create github-workflow-lab --source=. --private --remote=origin --push
+git remote -v
+</code></pre>
+<p>You now have a local commit and a private GitHub repository containing that commit. <code>gh repo create</code> performs the initial push when you pass <code>--push</code>. <a href="https://cli.github.com/manual/gh_repo_create">GitHub CLI repository creation</a></p>
+<h2 id="section-3-3-open-a-pull-request">3. Open a pull request</h2>
+<p>Create a branch, make one focused change, and publish that branch. A <strong>pull request</strong>, or PR, shows how your branch differs from its target. Use the description to say what changed, why, and how you checked it.</p>
+<pre><code class="language-bash">git switch -c docs/add-getting-started
+printf '\n## Getting started\n\nClone the repo and read this file.\n' &gt;&gt; README.md
+git add README.md
+git commit -m &quot;Document how to get started&quot;
+git push -u origin docs/add-getting-started
+gh pr create --base main --head docs/add-getting-started \
+  --title &quot;Document how to get started&quot; \
+  --body &quot;Adds setup guidance. Verified the README renders as intended.&quot;
+</code></pre>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/github-medium-article/diagram-01.png"><img alt="A topic branch is pushed to GitHub, reviewed in a pull request, and merged into the default branch." loading="lazy" src="../../assets/github-medium-article/diagram-01.png"></a><figcaption><p data-caption="">Figure 1. A topic branch moves through review before reaching the default branch.</p><div class="image-meta"><a download href="../../assets/github-medium-article/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>A topic branch is pushed to GitHub, reviewed in a pull request, and merged into the default branch.</p></details></div></figcaption></figure>
+<p>Open the PR URL from the terminal. Review <strong>Files changed</strong>, check the base and head branches, and ask a collaborator for feedback if you have one. Additional pushes to the same branch update the existing PR. When it is ready, merge using a strategy supported by the repository. In a team repository, wait for required approvals and checks. <a href="https://docs.github.com/en/get-started/using-github/github-flow">GitHub flow</a></p>
+<h2 id="section-4-4-sync-and-handle-conflicts">4. Sync and handle conflicts</h2>
+<p>After merging, update your local default branch before starting the next change.</p>
+<pre><code class="language-bash">git switch main
+git pull --ff-only origin main
+</code></pre>
+<p>If an open PR conflicts with a newer <code>main</code>, update the topic branch with <code>git fetch origin</code> and <code>git merge origin/main</code>. Edit the conflicting files, run your tests, stage the resolved files, and complete the merge. Use <code>git status</code> to see which files still require attention. If you need to stop a merge that is in progress, use <code>git merge --abort</code>.</p>
+<h2 id="section-5-5-tag-and-publish-a-release">5. Tag and publish a release</h2>
+<p>Once the merged change is on local <code>main</code>, tag that exact commit and push the tag. A Git tag identifies the version in history. A GitHub release adds release notes and can include downloadable assets.</p>
+<pre><code class="language-bash">git tag -a v0.1.0 -m &quot;First lab release&quot;
+git push origin v0.1.0
+gh release create v0.1.0 --verify-tag --title &quot;v0.1.0&quot; --generate-notes
+</code></pre>
+<p>Open the release and verify the tag and notes. <a href="https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository">Managing GitHub releases</a></p>
+<h2 id="section-6-6-work-like-a-maintainer">6. Work like a maintainer</h2>
+<ul>
+<li>Use issues for work and decisions, and link a PR to the issue it resolves. Keep the PR small enough to review.</li>
+<li>Run CI on PRs and have repository rules require the relevant checks to pass. Scope review requirements to your team and repository permissions.</li>
+<li>Use <code>CODEOWNERS</code> to request the right reviewers. Configure code-owner approval explicitly if the team needs it enforced.</li>
+<li>Undo a bad change on shared history with a revert PR. Re-run tests and redeploy as needed because a source revert and a deployment rollback are separate operations.</li>
+</ul>
+<p><a href="https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository">GitHub rulesets</a> · <a href="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners">GitHub code owners</a></p>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>Practice the full cycle once. Inspect a change, commit it on a branch, publish it for review, merge it, and tag the result. As the project grows, add ownership and required checks to the same workflow.</p>
+</article>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

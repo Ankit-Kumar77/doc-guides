@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GitHub Enterprise Guide: From First Repository to Production Governance</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../GITHUB_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">GitHub Enterprise Guide: From First Repository to Production Governance</h1>
+
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-beginner-foundations-and-onboarding">1. Beginner foundations and onboarding</a></li><li><a href="#section-3-2-repository-setup-and-ownership">2. Repository setup and ownership</a></li><li><a href="#section-4-3-pull-request-workflow">3. Pull request workflow</a></li><li><a href="#section-5-4-hands-on-lab">4. Hands-on lab</a></li><li><a href="#section-6-5-collaborating-across-repositories">5. Collaborating across repositories</a></li><li><a href="#section-7-6-branch-rules-code-ownership-and-ci">6. Branch rules, code ownership, and CI</a></li><li><a href="#section-8-7-release-management-and-recovery">7. Release management and recovery</a></li><li><a href="#section-9-8-troubleshooting-runbook">8. Troubleshooting runbook</a></li><li><a href="#section-10-9-production-readiness-checklist">9. Production readiness checklist</a></li></ol></details>
+<article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Developers, engineering leads, platform teams, and repository administrators</li>
+<li><strong>Target environment</strong> — GitHub.com with Git and GitHub CLI. Verify feature availability for your plan, repository visibility, and permissions.</li>
+<li><strong>Suggested Confluence location</strong> — Engineering Enablement / Source Control and Collaboration</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>This guide takes a developer from setting up a GitHub repository to collaborating through pull requests, publishing releases, and recovering a bad change. It also gives maintainers a baseline for repository ownership, branch rules, CI checks, and incident response. Use the lab in a private repository you own before applying the controls to shared projects.</p>
+<h2 id="section-2-1-beginner-foundations-and-onboarding">1. Beginner foundations and onboarding</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>What it means</th>
+<th>First check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Working tree</td>
+<td>Files you are editing</td>
+<td><code>git status --short</code></td>
+</tr>
+<tr>
+<td>Staging area</td>
+<td>Changes selected for the next commit</td>
+<td><code>git diff --staged</code></td>
+</tr>
+<tr>
+<td>Commit</td>
+<td>A recorded snapshot of the staged state</td>
+<td><code>git log -1 --oneline</code></td>
+</tr>
+<tr>
+<td>Branch</td>
+<td>A named pointer that advances as you commit</td>
+<td><code>git branch --show-current</code></td>
+</tr>
+<tr>
+<td>Remote</td>
+<td>A named connection to another repository</td>
+<td><code>git remote -v</code></td>
+</tr>
+<tr>
+<td>Pull request</td>
+<td>A GitHub review of changes against a base branch</td>
+<td><code>gh pr view</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Authenticate via approved credentials. Use <code>gh auth status</code> to check CLI authentication and <code>git config --get user.email</code> to check commit attribution. The name and email recorded in a commit do not authenticate your push. <a href="https://cli.github.com/manual/gh_auth_login">GitHub CLI authentication</a></p>
+<h2 id="section-3-2-repository-setup-and-ownership">2. Repository setup and ownership</h2>
+<p>Assign an owning team and a backup maintainer. Record the repository purpose, support channel, setup instructions, and how to run tests. Use <code>.gitignore</code> for local build artifacts and credential files. Check <code>git diff --staged</code> before commits and use secret detection where available. An ignore rule has no effect on files that Git already tracks. <a href="https://docs.github.com/en/get-started/git-basics/ignoring-files">Ignoring files</a></p>
+<p>For an organization repository, choose visibility on purpose, grant access through teams when practical, and document which roles can change repository settings or bypass rules. <a href="https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/repository-roles-for-an-organization">Repository roles</a></p>
+<h2 id="section-4-3-pull-request-workflow">3. Pull request workflow</h2>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/github-enterprise-guide/diagram-01.png"><img alt="A developer pushes a topic branch, requests review, clears required checks, and merges to the default branch." loading="lazy" src="../../assets/github-enterprise-guide/diagram-01.png"></a><figcaption><p data-caption="">Figure 1. Review and checks happen before the change reaches the default branch.</p><div class="image-meta"><a download href="../../assets/github-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>A developer pushes a topic branch, requests review, clears required checks, and merges to the default branch.</p></details></div></figcaption></figure>
+<ol>
+<li>Start from an up-to-date default branch and create a short-lived topic branch.</li>
+<li>Make focused commits. Put intent, verification, and rollout impact in the PR description.</li>
+<li>Review the diff and run the relevant checks. Address feedback by pushing updates to the same branch.</li>
+<li>Merge with a strategy the repository supports, then sync local <code>main</code> and close the linked issue if needed. <a href="https://docs.github.com/en/get-started/using-github/github-flow">GitHub flow</a></li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Merge method</th>
+<th>Result</th>
+<th>Maintenance consideration</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Merge commit</td>
+<td>Joins the branches and preserves their commits</td>
+<td>Retains original commit history and introduces a merge commit</td>
+</tr>
+<tr>
+<td>Squash merge</td>
+<td>Combines the change into one new commit</td>
+<td>Makes a PR-sized revert straightforward</td>
+</tr>
+<tr>
+<td>Rebase and merge</td>
+<td>Replays commits on the base branch without a merge commit</td>
+<td>Preserves separate logical commits with new IDs on the base</td>
+</tr>
+</tbody>
+</table></div>
+<p>Choose a method that matches the team’s history and rollback practices. <a href="https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/about-merge-methods-on-github">GitHub merge methods</a></p>
+<h2 id="section-5-4-hands-on-lab">4. Hands-on lab</h2>
+<p>Install Git and GitHub CLI and run these commands in Bash or Git Bash. Complete <code>gh auth login</code> for GitHub.com and authorize Git authentication if using HTTPS. Configure an author name and email if Git has none. Choose a unique repository name if <code>github-team-workflow-lab</code> already exists under your account.</p>
+<h3>Create the repository and open a PR</h3>
+<pre><code class="language-bash">mkdir github-team-workflow-lab
+cd github-team-workflow-lab
+git init -b main
+printf '# GitHub Team Workflow Lab\n' &gt; README.md
+git add README.md
+git commit -m &quot;Initialize workflow lab&quot;
+gh repo create github-team-workflow-lab --private --source=. --remote=origin --push
+
+git switch -c docs/add-project-setup
+printf '\n## Setup\n\nClone this repository and read the README.\n' &gt;&gt; README.md
+git diff
+git add README.md
+git diff --staged
+git commit -m &quot;Add project setup instructions&quot;
+git push -u origin docs/add-project-setup
+gh pr create --base main --head docs/add-project-setup \
+  --title &quot;Add project setup instructions&quot; \
+  --body &quot;Documents the first step. Reviewed the diff and checked README rendering.&quot;
+</code></pre>
+<h3>Review, merge, and release</h3>
+<p>Check the open PR in GitHub and verify the base and head, diff, and permissions. If the repository has rules, complete any required review and CI checks before merging. This lab assumes squash merging is enabled.</p>
+<pre><code class="language-bash">gh pr view docs/add-project-setup --web
+gh pr merge docs/add-project-setup --squash
+git switch main
+git pull --ff-only origin main
+git log -2 --oneline
+git tag -a v0.1.0 -m &quot;First practice release&quot;
+git push origin v0.1.0
+gh release create v0.1.0 --verify-tag --title &quot;v0.1.0&quot; --generate-notes
+</code></pre>
+<p>Confirm the tagged commit contains the merged change. Use <code>gh release view v0.1.0 --web</code> to inspect the release notes. <a href="https://cli.github.com/manual/gh_pr_merge">GitHub CLI merge reference</a> · <a href="https://cli.github.com/manual/gh_release_create">GitHub CLI release reference</a></p>
+<h2 id="section-6-5-collaborating-across-repositories">5. Collaborating across repositories</h2>
+<p>Use a topic branch in a shared repository when you have write access. For an open-source contribution, fork when the project accepts fork-based PRs. In a clone of your fork, keep <code>origin</code> pointed at your fork and add the source repository as <code>upstream</code>. Fetch <code>upstream</code> before starting a new branch, then open the PR against the upstream project’s intended base branch. Review the project’s contribution guide and any license or sign-off requirements. <a href="https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks">Working with forks</a></p>
+<h2 id="section-7-6-branch-rules-code-ownership-and-ci">6. Branch rules, code ownership, and CI</h2>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/github-enterprise-guide/diagram-02.png"><img alt="Repository changes are checked by CI and reviewers. Branch rules gate the merge, including required code-owner approval where configured." loading="lazy" src="../../assets/github-enterprise-guide/diagram-02.png"></a><figcaption><p data-caption="">Figure 2. Branch rules combine checks and review requirements at merge time.</p><div class="image-meta"><a download href="../../assets/github-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>Repository changes are checked by CI and reviewers. Branch rules gate the merge, including required code-owner approval where configured.</p></details></div></figcaption></figure>
+<ul>
+<li><strong>Branch rules</strong> — Target the default branch with pull request requirements, named status checks, and force-push restrictions as appropriate. Test the rules with an ordinary contributor account and document who can bypass them.</li>
+<li><strong>Code ownership</strong> — Put <code>CODEOWNERS</code> in a supported location such as <code>.github/CODEOWNERS</code>. Define owners on the base branch and ensure users and teams have the access GitHub requires. Enable required code-owner review in the branch rule when approval is mandatory.</li>
+<li><strong>Continuous integration</strong> — Require meaningful checks with stable names. Confirm checks report on all relevant changes. If the repository uses a merge queue, configure required workflows or external CI to report against merge groups.</li>
+<li><strong>Permissions</strong> — Scope workflow tokens and repository automation to the access they need. Review workflow changes and privileged jobs with maintainers who understand the trust boundary.</li>
+</ul>
+<p><a href="https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository">GitHub rulesets</a> · <a href="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners">CODEOWNERS</a> · <a href="https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue">Merge queue</a></p>
+<h2 id="section-8-7-release-management-and-recovery">7. Release management and recovery</h2>
+<p>Protect the team’s release tags where supported and publish releases from commits that passed the expected checks. Record the commit SHA, tag, artifact version, and deployment outcome. Agree in advance who may roll back a deployment and who owns the source revert.</p>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/github-enterprise-guide/diagram-03.png"><img alt="A release ties a tested commit to a tag and an artifact. An incident can trigger deployment rollback and a separate corrective pull request." loading="lazy" src="../../assets/github-enterprise-guide/diagram-03.png"></a><figcaption><p data-caption="">Figure 3. Trace the deployed artifact back to its source commit and release tag.</p><div class="image-meta"><a download href="../../assets/github-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>A release ties a tested commit to a tag and an artifact. An incident can trigger deployment rollback and a separate corrective pull request.</p></details></div></figcaption></figure>
+<p>For a single squash-merged PR you need to undo, verify the commit on <code>main</code>, create a topic branch, and revert that commit. Replace <code>REPLACE_WITH_SQUASH_COMMIT_SHA</code> below with the real hash. Inspect the resulting diff before opening the revert PR. Also verify the deployed artifact and data compatibility if rollback involves deployment or schema changes.</p>
+<pre><code class="language-bash">git switch main
+git pull --ff-only origin main
+git log -5 --oneline
+git switch -c revert/project-setup
+git revert REPLACE_WITH_SQUASH_COMMIT_SHA
+git show --stat HEAD
+git push -u origin revert/project-setup
+gh pr create --base main --title &quot;Revert project setup change&quot; \
+  --body &quot;Reverts the setup change. Review the rollback diff and run required checks.&quot;
+</code></pre>
+<p>A merge commit may require identifying the correct mainline parent. Consult the maintainers before reverting a merge when you are unsure which history must be preserved. <a href="https://git-scm.com/docs/git-revert">Git revert documentation</a></p>
+<h2 id="section-9-8-troubleshooting-runbook">8. Troubleshooting runbook</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Diagnose</th>
+<th>Next action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Push is rejected</td>
+<td>Check <code>git status</code>, <code>git remote -v</code>, <code>gh auth status</code>, and the error message</td>
+<td>Use the intended remote and authorized account. Fetch and inspect divergence before integrating local work.</td>
+</tr>
+<tr>
+<td>PR has unexpected files</td>
+<td>Check the base branch and <code>git diff origin/main...HEAD</code></td>
+<td>Correct the base or move unrelated commits to a separate PR.</td>
+</tr>
+<tr>
+<td>PR has conflicts</td>
+<td>Check <code>git status</code> and inspect both sides of the conflict</td>
+<td>Resolve on the topic branch, stage the result, and rerun checks before pushing.</td>
+</tr>
+<tr>
+<td>Required check stays pending</td>
+<td>Confirm the exact check name, trigger, and latest commit or merge group</td>
+<td>Ensure the correct workflow reports for that event. Check filters before changing branch rules.</td>
+</tr>
+<tr>
+<td>Credential found in history</td>
+<td>Determine who or what could have accessed it</td>
+<td>Revoke or rotate the credential and follow the organization’s incident process. Coordinate any history rewrite with maintainers.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-10-9-production-readiness-checklist">9. Production readiness checklist</h2>
+<ul>
+<li>[ ] Repository visibility, owning team, and access roles are recorded.</li>
+<li>[ ] Onboarding, local setup, and test commands are documented.</li>
+<li>[ ] Default branch rules and bypass requirements are verified with representative roles.</li>
+<li>[ ] Code ownership and required checks are configured and exercised.</li>
+<li>[ ] Releases trace to a tested commit, tag, and deployment artifact.</li>
+<li>[ ] Maintainers have practiced recovering a failed merge or release.</li>
+</ul>
+<p>For workflow YAML, runner choices, deployment environments, and automation security, continue with the <a href="https://github.com/Ankit-Kumar77/doc-guides/blob/master/GITHUB_ACTIONS_ENTERPRISE_GUIDE.md">GitHub Actions Enterprise Guide</a>.</p>
+</article>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>
