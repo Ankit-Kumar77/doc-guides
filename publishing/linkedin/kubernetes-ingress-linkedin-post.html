@@ -13,81 +13,33 @@
     <p class="lede">Choose a draft and replace the Medium URL placeholder before posting.</p>
     <p id="copy-status" class="status" role="status" aria-live="polite"></p>
     
-    <section class="pane">
-      <h2>Discussion opener</h2>
-      <div class="toolbar"><button type="button" data-copy="post-1" class="primary">Copy post</button></div>
-      <pre class="linkedin-copy" id="post-1">Ever audited a cloud bill and realized you were paying for 20+ separate Cloud Load Balancers for 20 microservices?
+    <section class="pane"><h2>Discussion opener</h2><div class="toolbar"><button type="button" data-copy="post-1" class="primary">Copy post</button></div><pre class="linkedin-copy" id="post-1">Your frontend and API can share a Kubernetes edge. A rule for `/api` sends API requests to one Service, and a rule for `/` sends the rest to another.
 
-It’s one of the most common pitfalls when teams start with Kubernetes.
+The distinction that makes this easier to debug is that the Ingress resource declares the route and the controller puts it into effect. When a request fails, check the host and path first, then confirm which controller handles the resource and whether the backend has ready endpoints.
 
-In vanilla Kubernetes, exposing workloads externally often leads engineers to create a type: LoadBalancer Service for every service. But at $20–$30/month per balancer plus data processing costs, that gets expensive fast.
-
-Enter Kubernetes Ingress: the single &quot;revolving door&quot; that unifies your cluster edge.
-
-I wrote a practical guide on Medium breaking down:
-
-• The Mental Model: Why applying an Ingress YAML does nothing without an Ingress Controller
-• The Architecture: How controllers bypass kube-proxy to route directly to Pod IPs via EndpointSlices
-• Modern Manifests: Writing clean networking.k8s.io/v1 rules without deprecated annotations
-• Troubleshooting 101: How to instantly isolate 404, 502, and 503 errors
-• Ingress vs. Gateway API: When should you consider migrating?
-
-Whether you&#x27;re studying for CKA/CKAD or designing production clusters, I hope this guide helps clarify the moving parts of Kubernetes edge routing.
-
-Read the full article on Medium: [Paste Medium article URL]
-
-What Ingress Controller is your team running in production right now? (ingress-nginx, Traefik, Envoy Gateway, or Kong?) Let me know in the comments!
-
-#Kubernetes #DevOps #CloudNative #SRE #Docker</pre>
-    </section>
-    <section class="pane">
-      <h2>Technical walkthrough</h2>
-      <div class="toolbar"><button type="button" data-copy="post-2" class="primary">Copy post</button></div>
-      <pre class="linkedin-copy" id="post-2">The #1 trap developers fall into with Kubernetes Ingress:
-
-&quot;I applied my Ingress YAML... why isn&#x27;t my application reachable?&quot;
-
-Here’s the mental model that makes it click immediately:
-
- The Ingress Resource is a MENU. It lists the available dishes and prices (hosts, paths, target services).
-‍ The Ingress Controller is the CHEF and KITCHEN.
-
-Without the chef running in your cluster, the menu is just a piece of paper sitting on an empty table in etcd.
-
-To make Kubernetes Ingress easy to understand for developers, DevOps, and SREs, I put together an open-source guide on Medium.
-
-We cover:
-• Layer 4 (TCP) vs. Layer 7 (HTTP) routing
-• End-to-end packet journey from DNS to Container
-• Automating TLS with cert-manager
-• The 4 most common pitfalls (and how to fix them)
-
-Check it out here: [Paste Medium article URL]
-
-If you find it helpful, please give it a clap  and share it with your engineering team!
-
-#Kubernetes #Containerization #Networking #SoftwareEngineering #DevOpsCommunity</pre>
-    </section>
-    <section class="pane">
-      <h2>Short post</h2>
-      <div class="toolbar"><button type="button" data-copy="post-3" class="primary">Copy post</button></div>
-      <pre class="linkedin-copy" id="post-3">Stop provisioning dedicated cloud load balancers for every Kubernetes service.
-
-One Ingress Controller + One Cloud NLB =
- Single edge IP
- Clean hostname &amp; path routing
- Centralized TLS certificates (automated via cert-manager)
- Hundreds of dollars saved on cloud balancer sprawl
-
-I wrote a complete, beginner-friendly walkthrough on Medium breaking down Kubernetes Ingress from the ground up:
+I wrote a walkthrough that follows a request from the browser to the backend, with examples for routing, TLS, and troubleshooting.
 
 [Paste Medium article URL]
 
-Drop a comment with your favorite controller (NGINX, Traefik, or Envoy?) and let’s discuss!
+#Kubernetes #Ingress #PlatformEngineering #SRE</pre></section>
+<section class="pane"><h2>Technical walkthrough</h2><div class="toolbar"><button type="button" data-copy="post-2" class="primary">Copy post</button></div><pre class="linkedin-copy" id="post-2">I use three checks to narrow down an Ingress failure.
 
-#Kubernetes #K8s #DevOps #SRE #OpenSource</pre>
-    </section>
+• Does the request’s host and path match a rule handled by the intended controller?
+• Does the rule reference the right Service port, and does the Service have ready endpoints?
+• Does the backend accept the protocol the controller uses to connect?
 
+Those checks are also a useful starting point when replacing an Ingress controller. I wrote up the request path and the checks I’d run before moving traffic.
+
+[Paste Medium article URL]
+
+#Kubernetes #Ingress #CloudNative #SRE</pre></section>
+<section class="pane"><h2>Short post</h2><div class="toolbar"><button type="button" data-copy="post-3" class="primary">Copy post</button></div><pre class="linkedin-copy" id="post-3">Migrating off Kubernetes community Ingress NGINX? Take an inventory of your rewrites, redirects, TLS behavior, and access policies before you switch traffic. Two controllers can accept the same Ingress resource and handle their annotations differently.
+
+Here’s my walkthrough of Kubernetes Ingress and where Gateway API fits.
+
+[Paste Medium article URL]
+
+#Kubernetes #Ingress #GatewayAPI</pre></section>
   </main>
   <script src="../copy.js" defer></script>
 </body>

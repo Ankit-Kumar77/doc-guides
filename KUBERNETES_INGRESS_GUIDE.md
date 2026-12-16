@@ -86,7 +86,7 @@ Every pod in a Kubernetes cluster receives a unique IP address from the cluster'
 
 ### Endpoints and EndpointSlices
 
-When a Kubernetes Service is created with a `.spec.selector`, the EndpointSlice controller automatically generates `EndpointSlice` objects. These objects track the healthy Pod IP addresses matching the selector labels and their port readiness. The Ingress Controller uses EndpointSlices directly to route traffic to active Pods.
+For a Service with a selector, Kubernetes manages EndpointSlices that track matching endpoints and expose readiness conditions. Some controllers consume EndpointSlices directly. Others use the Service IP or provider-specific targets.
 
 ## 4. What Is Kubernetes Ingress?
 
@@ -116,7 +116,7 @@ A complete trace of a client request entering the infrastructure illustrates how
 *Figure 6. Request Flow Sequence Diagram (sequence).*
 
 > [!NOTE]
-> **Performance Architecture Note:** Production Ingress Controllers (NGINX, Envoy, Traefik) **bypass `kube-proxy` cluster IP routing entirely**. Rather than proxying traffic to the virtual `ClusterIP` and suffering double NAT, the controller reads the `EndpointSlice` directly from the API server and load balances directly to the container's private Pod IP.
+Confirm whether your controller targets endpoint IPs, the Service IP, or provider-managed targets. Use that data path to decide which health checks, network policies, and captures are relevant. [Traefik Ingress routing reference](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/)
 
 ## 6. Ingress Components Deep Dive
 
@@ -192,7 +192,7 @@ The Kubernetes Ingress specification mandates explicit path matching behavior vi
 
 ## 8. Complete Kubernetes Ingress YAML Breakdown
 
-Below is a fully functional, production-ready Ingress manifest utilizing the modern `networking.k8s.io/v1` specification.
+This example uses `networking.k8s.io/v1`. Replace `public` with an installed IngressClass, then provide the referenced Services and TLS Secret in the same namespace.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -203,13 +203,8 @@ metadata:
   labels:
     app.kubernetes.io/name: enterprise-api
     app.kubernetes.io/part-of: platform-gateway
-  annotations:
-    nginx.ingress.kubernetes.io/backend-protocol: "HTTP"
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: "15"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
 spec:
-  ingressClassName: public-nginx
+  ingressClassName: public
   tls:
     - hosts:
         - demo.example.com
@@ -241,7 +236,7 @@ spec:
 - `metadata.name`: The identifier for this Ingress object within the target namespace (`enterprise-api-ingress`).
 - `metadata.namespace`: Enforces namespace isolation. **An Ingress resource can only route traffic to backend Services located in the same namespace.**
 - `metadata.annotations`: Key-value configuration overrides passed directly to the controller proxy engine.
-- `spec.ingressClassName: public-nginx`: Explicitly binds this resource to an `IngressClass` object named `public-nginx`, preventing accidental parsing by internal controllers.
+- `spec.ingressClassName: public` selects the example's public-facing class. Use the actual class name installed in your cluster.
 - `spec.tls`: Array of TLS termination configurations.
   - `hosts`: List of SNI hostnames protected by this certificate.
   - `secretName`: References the Kubernetes Secret of type `kubernetes.io/tls` containing `tls.crt` and `tls.key`.
@@ -257,44 +252,31 @@ spec:
 
 Choosing an Ingress Controller is an architectural decision dictated by throughput, latency, dynamic reconfiguration capabilities, protocol needs, and operational overhead.
 
-![Ingress Controller Comparison (quadrant chart)](assets/kubernetes-ingress-guide/diagram-08.png)
+![Ingress migration steps. Inventory the old controller, match replacement features, verify traffic in parallel, and cut over with rollback ready.](assets/kubernetes-ingress-guide/diagram-08.png)
 
-*Figure 11. Ingress Controller Comparison (quadrant chart).*
+*Figure 11. Controller migration from inventory through cutover.*
 
 | Controller | Underpinning Engine | Reconfiguration Architecture | Best Use Cases | Lifecycle & Modern Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **ingress-nginx** (Kubernetes Community) | NGINX Open Source + Lua | Traditional template rewrite with worker process reloads on certain changes (Lua used for dynamic backend updates). | Standard workloads, ubiquitous documentation, rapid local lab setup. | Stable, but feature-frozen. The community actively recommends Gateway API and Envoy-based controllers for new production platforms. |
+| **Ingress NGINX** (Kubernetes community) | NGINX and Lua | Existing deployments may still serve traffic. | Inventory and migrate existing installations. | Retired in March 2026. Maintenance and security updates ended. |
 | **Traefik** | Go native | 100% dynamic in-memory configuration updates without process reloads. | Microservices, Docker-centric shops, automated Let's Encrypt TLS issuance out-of-the-box. | Actively developed, commercial enterprise support available from Traefik Labs. |
-| **Envoy Gateway / Contour / Emissary** | Envoy Proxy (C++) | Dynamic xDS gRPC control plane APIs. Zero reload drops, thread-local lockless table swaps. | Ultra-low latency, large-scale clusters (10k+ pods), gRPC/HTTP3, modern Gateway API adoption. | Industry-standard tier-1 foundation. Cloud Native Computing Foundation (CNCF) graduate. |
+| **Envoy Gateway** | Envoy Proxy | Dynamic configuration through xDS. | Gateway API deployments. | Verify route and policy support for the release you adopt. |
 | **Kong Ingress Controller** | OpenResty (NGINX + Lua) | Dynamic database/in-memory configuration updates via Admin API. | API Gateway requirements: OAuth2, API key validation, consumer rate limiting, developer portals. | Mature, robust plugin marketplace, supported by Kong Inc. |
 | **HAProxy Ingress** | HAProxy | Dynamic runtime socket updates with zero packet drops. | High-volume connection concurrency, low CPU overhead, massive TLS connection termination. | High-performance enterprise edge, actively maintained. |
+
+Treat examples using `nginx.ingress.kubernetes.io/*` in this guide as migration references for the retired community controller. Inventory host and path matching, redirects, rewrites, request limits, access controls, and metrics before choosing replacements. [Kubernetes retirement guidance](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/) · [Gateway API migration guide](https://gateway-api.sigs.k8s.io/guides/migrating-from-ingress/)
 
 ## 10. Hands-On Implementation Lab
 
 This lab provides an executable, end-to-end tutorial using `kind` (Kubernetes in Docker). It deploys two sample microservices (`frontend` and `backend-api`) and exposes them through a single Ingress Controller with host and path routing.
 
-### Step 1: Provision Cluster with Ingress Port Mappings
+### Step 1. Provision a disposable cluster
 
-Create a file named `kind-cluster.yaml`. This configuration maps container ports 80 and 443 from the host machine directly into the kind worker node.
-
-```yaml
-kind: Cluster
-apiVersion: kind.x-k8s.io/v1alpha4
-nodes:
-  - role: control-plane
-    extraPortMappings:
-      - containerPort: 80
-        hostPort: 80
-        protocol: TCP
-      - containerPort: 443
-        hostPort: 443
-        protocol: TCP
-```
-
-Deploy the cluster and verify connectivity:
+Install Docker, `kind`, `kubectl`, and Helm. The lab uses a local port-forward, so it needs no cloud load balancer.
 
 ```bash
-kind create cluster --config kind-cluster.yaml --name ingress-lab
+kind create cluster --name ingress-lab
+kubectl config current-context
 
 kubectl cluster-info
 kubectl get nodes -o wide
@@ -397,28 +379,30 @@ kubectl wait --namespace default --for=condition=ready pod --selector=app=backen
 
 ### Step 3: Install the Ingress Controller
 
-Deploy the official Ingress-NGINX controller customized specifically for `kind`:
+Install the official Traefik Helm chart with a ClusterIP Service for the local lab. Use a chart version compatible with your lab Kubernetes version. [Traefik Kubernetes setup](https://doc.traefik.io/traefik/setup/kubernetes/)
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
-
-# Wait for the Ingress-NGINX admission webhook and controller pods to be operational
-kubectl wait --namespace ingress-nginx \
-  --for=condition=ready pod \
-  --selector=app.kubernetes.io/component=controller \
-  --timeout=180s
+helm repo add traefik https://traefik.github.io/charts
+helm repo update
+helm upgrade --install traefik traefik/traefik \
+  --namespace traefik --create-namespace \
+  --set service.type=ClusterIP \
+  --set ingressClass.enabled=true \
+  --set ingressClass.name=traefik \
+  --set providers.kubernetesIngress.enabled=true \
+  --wait --timeout 3m
 ```
 
 Verify controller resources:
 
 ```bash
-kubectl get pods -n ingress-nginx -o wide
+kubectl get pods,svc -n traefik
 kubectl get ingressclass
 ```
 
 ### Step 4: Create the Ingress Resource
 
-Create `lab-ingress.yaml`:
+Create `lab-ingress.yaml`. If the previous step shows a different Traefik class name, use that name in `spec.ingressClassName`.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -426,23 +410,21 @@ kind: Ingress
 metadata:
   name: lab-unified-ingress
   namespace: default
-  annotations:
-    nginx.ingress.kubernetes.io/rewrite-target: /$2
 spec:
-  ingressClassName: nginx
+  ingressClassName: traefik
   rules:
     - host: lab.local
       http:
         paths:
-          - path: /api(/|$)(.*)
-            pathType: ImplementationSpecific
+          - path: /api
+            pathType: Prefix
             backend:
               service:
                 name: backend-api-service
                 port:
                   number: 8080
-          - path: /()(.*)
-            pathType: ImplementationSpecific
+          - path: /
+            pathType: Prefix
             backend:
               service:
                 name: frontend-service
@@ -458,25 +440,29 @@ kubectl apply -f lab-ingress.yaml
 
 ### Step 5: Test Traffic Routing
 
-Use `curl` to simulate HTTP requests with host headers pointing to `localhost:80`:
+Run the port-forward in a separate terminal and leave it open while testing. Traefik forwards the original URI in this example.
+
+```bash
+kubectl -n traefik port-forward svc/traefik 8080:80
+```
 
 ```bash
 # 1. Test Root Path -> Routes to Frontend Application
-curl -i -H "Host: lab.local" http://localhost/
+curl -i -H "Host: lab.local" http://localhost:8080/
 
 # Expected output:
 # HTTP/1.1 200 OK
 # FRONTEND APPLICATION :: VERSION 1.0.0
 
 # 2. Test /api Path -> Routes to Backend API Service
-curl -i -H "Host: lab.local" http://localhost/api/
+curl -i -H "Host: lab.local" http://localhost:8080/api/
 
 # Expected output:
 # HTTP/1.1 200 OK
 # BACKEND API SERVICE :: JSON PAYLOAD OK
 
 # 3. Test Unknown Hostname -> Returns Default Backend 404
-curl -i -H "Host: unknown.com" http://localhost/
+curl -i -H "Host: unknown.com" http://localhost:8080/
 
 # Expected output:
 # HTTP/1.1 404 Not Found
@@ -485,7 +471,7 @@ curl -i -H "Host: unknown.com" http://localhost/
 ### Step 6: Verify Kubernetes Internal Plumbing
 
 ```bash
-# Inspect the Ingress definition and address assignment
+# Inspect the Ingress rules. The port-forward tests do not require an external address.
 kubectl get ingress -A
 kubectl describe ingress lab-unified-ingress
 
@@ -698,7 +684,7 @@ sum(rate(nginx_ingress_controller_requests[2m])) by (ingress, status)
 
 #### 2. HTTP 5xx Error Rate Ratio (SLI Metric)
 ```promql
-sum(rate(nginx_ingress_controller_requests{status=~"5.*"}[2m])) 
+sum(rate(nginx_ingress_controller_requests{status=~"5.*"}[2m]))
 / 
 sum(rate(nginx_ingress_controller_requests[2m])) * 100
 ```
@@ -824,10 +810,17 @@ The **Gateway API** (`gateway.networking.k8s.io`) is the next-generation Kuberne
 | --- | --- | --- |
 | API Group | `networking.k8s.io/v1` | `gateway.networking.k8s.io/v1` |
 | Personas / Ownership | Single monolithic file (All-in-one) | Separated: Infra, Ops, App Developer |
-| Protocols Supported | HTTP, HTTPS (L7 only) | HTTP, HTTPS, gRPC, TCP, UDP, TLS |
+| Protocols Supported | HTTP and HTTPS routing | Depends on the route kind and the controller’s support |
 | Advanced Routing | Custom non-standard annotations | Core spec (Canary, Headers, Redirects) |
-| Portability | Vendor lock-in via annotations | 100% portable across controllers |
+| Portability | Standard host and path rules, with controller-specific annotations | Core conformance for supported routes, with optional features and extensions |
 | Multi-Namespace | Backends must reside in same namespace | Cross-namespace routing via ReferenceGrant |
+
+### Migration and rollback
+
+1. Inventory the IngressClasses, routes, TLS Secrets, and controller annotations. Record the current error rate and latency by hostname.
+2. Deploy the replacement with a distinct class and test address. Check host and path precedence, TLS certificate selection, redirects, client IP handling, and any access or rate limits.
+3. Shift a small share of traffic where the load balancer or DNS setup supports it. Compare 4xx and 5xx rates, upstream timeouts, and certificate errors before expanding.
+4. Keep the previous routes and cutover configuration available for rollback during the migration window. After the replacement is stable, verify that traffic no longer reaches the old endpoint and remove the retired controller.
 
 ### The Three Personas of Gateway API
 

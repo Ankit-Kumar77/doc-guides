@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service Mesh Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../SERVICE_MESH_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Service Mesh Enterprise Guide</h1>
+
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-scope-and-adoption-criteria">1. Scope and adoption criteria</a></li><li><a href="#section-3-2-core-architecture-and-components">2. Core architecture and components</a></li><li><a href="#section-4-3-request-lifecycle-and-trust-boundaries">3. Request lifecycle and trust boundaries</a></li><li><a href="#section-5-4-deployment-models-and-selection">4. Deployment models and selection</a></li><li><a href="#section-6-5-workload-identity-and-certificate-lifecycle">5. Workload identity and certificate lifecycle</a></li><li><a href="#section-7-6-transport-authentication-and-authorization">6. Transport authentication and authorization</a></li><li><a href="#section-8-7-traffic-management">7. Traffic management</a></li><li><a href="#section-9-8-reliability-and-load-management">8. Reliability and load management</a></li><li><a href="#section-10-9-hands-on-implementation-lab">9. Hands-on implementation lab</a></li><li><a href="#section-11-10-production-rollout-and-rollback">10. Production rollout and rollback</a></li><li><a href="#section-12-11-observability-and-slos">11. Observability and SLOs</a></li><li><a href="#section-13-12-troubleshooting-runbook">12. Troubleshooting runbook</a></li><li><a href="#section-14-13-scale-upgrades-and-failure-domains">13. Scale, upgrades, and failure domains</a></li><li><a href="#section-15-14-ownership-and-governance">14. Ownership and governance</a></li><li><a href="#section-16-15-common-mistakes">15. Common mistakes</a></li><li><a href="#section-17-16-production-readiness-checklist">16. Production readiness checklist</a></li></ol></details>
+<article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform engineers, SREs, Kubernetes administrators, and service owners</li>
+<li><strong>Target engine</strong> — Kubernetes with Istio ambient mode. Verify the Istio, Kubernetes, CNI, and Gateway API version combination before deployment.</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / Service Networking</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>A service mesh can give internal service calls authenticated workload identity, transport encryption, authorization, and consistent telemetry. This guide uses Istio ambient mode for the reference architecture and lab. Start with an internal dependency whose traffic and ownership you understand. Expand enrollment when positive and negative policy checks pass and the service meets its latency and availability targets.</p>
+<h2 id="section-2-1-scope-and-adoption-criteria">1. Scope and adoption criteria</h2>
+<p>Inventory callers, destinations, protocols, service accounts, gateways, scheduled jobs, and external dependencies. Prioritize services with a concrete requirement such as authenticated calls between namespaces, enforceable service-level access rules, or consistent request metrics.</p>
+<p>Choose a pilot with active owners and a reversible change. Capture availability, p95 and p99 latency, retry rate, and per-node CPU before introducing proxies. Agree on the threshold that triggers a rollback.</p>
+<h2 id="section-3-2-core-architecture-and-components">2. Core architecture and components</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Role</th>
+<th>Operational dependency</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Kubernetes API and Services</td>
+<td>Store configuration and describe service membership</td>
+<td>API server access, DNS, EndpointSlices</td>
+</tr>
+<tr>
+<td><code>istiod</code></td>
+<td>Distributes mesh configuration and participates in workload identity issuance</td>
+<td>Control-plane health, trust configuration, capacity</td>
+</tr>
+<tr>
+<td>Istio CNI</td>
+<td>Sets up traffic redirection for enrolled Pods</td>
+<td>Compatible Kubernetes CNI and node configuration</td>
+</tr>
+<tr>
+<td>ztunnel</td>
+<td>Handles ambient Layer 4 traffic, mTLS, and identity-based transport policy</td>
+<td>DaemonSet coverage and healthy certificate issuance</td>
+</tr>
+<tr>
+<td>Waypoint</td>
+<td>Applies Layer 7 routing, policy, and telemetry to traffic sent through it</td>
+<td>Gateway API CRDs, waypoint readiness, attachment and enrollment</td>
+</tr>
+</tbody>
+</table></div>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/service-mesh-enterprise-guide/diagram-01.png"><img alt="The Kubernetes API supplies policy and service state to istiod. Istiod distributes configuration to ztunnel and waypoint proxies." src="../../assets/service-mesh-enterprise-guide/diagram-01.png" loading="lazy"></a><figcaption><p data-caption="">Figure 1. Control-plane configuration reaches the ambient data plane.</p><div class="image-meta"><a download href="../../assets/service-mesh-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The Kubernetes API supplies policy and service state to istiod. Istiod distributes configuration to ztunnel and waypoint proxies.</p></details></div></figcaption></figure>
+<h2 id="section-4-3-request-lifecycle-and-trust-boundaries">3. Request lifecycle and trust boundaries</h2>
+<p>An enrolled client addresses a Service through Kubernetes DNS. Traffic redirection sends the connection through its node ztunnel. For an enrolled destination on the Layer 4 path, the source ztunnel establishes an authenticated HBONE tunnel to the destination ztunnel. The latter applies its applicable transport policy and forwards accepted traffic to the workload.</p>
+<p>When a matching destination waypoint is selected, the source ztunnel sends the request there for Layer 7 handling. The waypoint then forwards along the ambient path to the destination ztunnel. Treat ingress, egress, and cross-cluster traffic as distinct paths in the test matrix. <a href="https://istio.io/latest/docs/ambient/architecture/data-plane/">Istio ambient data plane</a></p>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/service-mesh-enterprise-guide/diagram-02.png"><img alt="An enrolled client uses its node ztunnel. On the Layer 7 path, a destination waypoint sits between the source and destination ztunnels." src="../../assets/service-mesh-enterprise-guide/diagram-02.png" loading="lazy"></a><figcaption><p data-caption="">Figure 2. Ambient Layer 4 and waypoint request paths.</p><div class="image-meta"><a download href="../../assets/service-mesh-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>An enrolled client uses its node ztunnel. On the Layer 7 path, a destination waypoint sits between the source and destination ztunnels.</p></details></div></figcaption></figure>
+<h2 id="section-5-4-deployment-models-and-selection">4. Deployment models and selection</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Best fit</th>
+<th>Operational consideration</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Istio sidecar</td>
+<td>Existing Istio sidecar estates and workloads that need proxy features evaluated per workload</td>
+<td>Plan injection and Pod replacement. Budget proxy resources per Pod.</td>
+</tr>
+<tr>
+<td>Istio ambient</td>
+<td>Kubernetes teams adopting Layer 4 identity broadly with Layer 7 proxying where needed</td>
+<td>Operate node ztunnels. Validate waypoint path coverage for each HTTP policy.</td>
+</tr>
+<tr>
+<td>Linkerd</td>
+<td>Kubernetes teams evaluating a sidecar-based mesh with automatic mTLS and workload authorization</td>
+<td>Validate required routing, protocol, and multi-cluster capabilities against the chosen release.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Check current feature support against your application inventory and run the same tests for each candidate. <a href="https://istio.io/latest/docs/ops/deployment/deployment-models/">Istio deployment models</a> · <a href="https://linkerd.io/docs/features/automatic-mtls/">Linkerd automatic mTLS</a> · <a href="https://linkerd.io/docs/features/server-policy/">Linkerd authorization</a></p>
+<h2 id="section-6-5-workload-identity-and-certificate-lifecycle">5. Workload identity and certificate lifecycle</h2>
+<p>Give distinct services distinct Kubernetes service accounts. Review the mesh trust domain and issuer ownership, monitor certificate issuance and renewal failures, and record who can rotate the issuer or trust anchors. A successful connection establishes peer identity on that path. Application authentication and end-user authorization remain service responsibilities.</p>
+<h2 id="section-7-6-transport-authentication-and-authorization">6. Transport authentication and authorization</h2>
+<p>Use <code>PeerAuthentication</code> to define whether incoming connections require mTLS. Use <code>AuthorizationPolicy</code> to decide which identities can reach a destination. Scope pilot policies to known workloads and test both success and rejection. Kubernetes NetworkPolicy can enforce network segmentation alongside mesh policy when the installed CNI supports it.</p>
+<p>If a waypoint must enforce an HTTP rule, attach the Layer 7 policy with <code>targetRefs</code> to the supported Service or Gateway resource. Restrict direct access at the destination so traffic that skips the waypoint cannot bypass the rule. Validate ingress, probes, and service callers with distinct tests. <a href="https://istio.io/latest/docs/ambient/usage/l4-policy/">Istio Layer 4 security policy</a> · <a href="https://istio.io/latest/docs/ambient/usage/waypoint/">Istio waypoint configuration</a></p>
+<h2 id="section-8-7-traffic-management">7. Traffic management</h2>
+<p>For ambient HTTP routing, install compatible Gateway API CRDs and configure a waypoint. Attach an <code>HTTPRoute</code> to the destination Service where supported and route to separately named version Services. Check <code>Accepted</code> and <code>ResolvedRefs</code> status and validate traffic distribution against request counts. Route weights are proportions sampled across requests. Keep rollback weights in version control. <a href="https://istio.io/latest/docs/ambient/architecture/data-plane/">Istio ambient routing</a> · <a href="https://gateway-api.sigs.k8s.io/guides/traffic-splitting/">Gateway API traffic splitting</a></p>
+<h2 id="section-9-8-reliability-and-load-management">8. Reliability and load management</h2>
+<p>Set request deadlines that fit the end-to-end time budget. Coordinate application and proxy retries to avoid multiplying attempts across layers. Retry only operations that are safe to repeat, or where the service enforces an idempotency key. Exercise partial saturation, backend failure, and recovery before enabling retries for a critical dependency.</p>
+<h2 id="section-10-9-hands-on-implementation-lab">9. Hands-on implementation lab</h2>
+<p>Use a disposable Kubernetes cluster, a compatible Istio release, and <code>istioctl</code> from the same release. Run from the extracted Istio distribution so the <code>samples</code> paths resolve. This lab exercises Layer 4 policy and needs no waypoint. <a href="https://istio.io/latest/docs/ambient/install/istioctl/">Istio ambient installation</a></p>
+<h3>Install and enroll workloads</h3>
+<pre><code class="language-bash">kubectl config current-context
+istioctl install --set profile=ambient
+kubectl -n istio-system rollout status daemonset/ztunnel --timeout=180s
+
+kubectl create namespace mesh-lab
+kubectl create namespace mesh-other
+kubectl create namespace mesh-plain
+kubectl label namespace mesh-lab mesh-other istio.io/dataplane-mode=ambient
+
+kubectl -n mesh-lab apply -f samples/httpbin/httpbin.yaml
+for namespace in mesh-lab mesh-other mesh-plain; do
+  kubectl -n &quot;$namespace&quot; apply -f samples/curl/curl.yaml
+  kubectl -n &quot;$namespace&quot; rollout status deployment/curl --timeout=120s
+done
+kubectl -n mesh-lab rollout status deployment/httpbin --timeout=120s
+istioctl ztunnel-config workloads -n istio-system
+</code></pre>
+<p>Confirm <code>mesh-lab</code> and <code>mesh-other</code> workloads are enrolled and that all three clients can reach the server before policy enforcement. If the plaintext baseline fails, inspect NetworkPolicy, DNS, and cluster defaults before attributing failures to the mesh.</p>
+<pre><code class="language-bash">for namespace in mesh-lab mesh-other mesh-plain; do
+  kubectl -n &quot;$namespace&quot; exec deploy/curl -- \
+    curl --fail --silent --show-error --max-time 5 \
+    http://httpbin.mesh-lab.svc.cluster.local:8000/status/200
+done
+</code></pre>
+<h3>Apply and test policy</h3>
+<p>Save the two resources below as <code>mesh-lab-policy.yaml</code>. The example assumes the default Istio trust domain <code>cluster.local</code>. Use the actual mesh trust domain if customized. Applying the <code>ALLOW</code> policy scopes access to the <code>mesh-lab/curl</code> service account for the selected destination.</p>
+<pre><code class="language-yaml">apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: require-mtls
+  namespace: mesh-lab
+spec:
+  selector:
+    matchLabels:
+      app: httpbin
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-lab-curl
+  namespace: mesh-lab
+spec:
+  selector:
+    matchLabels:
+      app: httpbin
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/mesh-lab/sa/curl
+</code></pre>
+<pre><code class="language-bash">kubectl apply -f mesh-lab-policy.yaml
+</code></pre>
+<p>Rerun the client loop after policy propagates. <code>mesh-lab</code> should succeed. <code>mesh-other</code> should fail despite enrollment, and <code>mesh-plain</code> should fail on the plaintext path. A Layer 4 rejection can surface as a failed connection rather than an HTTP status. Inspect the destination ztunnel logs and compare with the pre-policy results. <a href="https://istio.io/latest/docs/reference/config/security/authorization-policy/">Istio authorization reference</a></p>
+<h3>Clean up the lab</h3>
+<p>Delete only the three namespaces created above on the disposable cluster. Keep CNI and ztunnel running until enrolled workloads are removed. If the cluster itself will be retained, use the supported uninstall sequence for the installed release.</p>
+<pre><code class="language-bash">kubectl delete namespace mesh-lab mesh-other mesh-plain
+</code></pre>
+<h2 id="section-11-10-production-rollout-and-rollback">10. Production rollout and rollback</h2>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/service-mesh-enterprise-guide/diagram-03.png"><img alt="A production rollout moves from baseline measurement through enrollment and policy checks to expansion. A failed check leads to rollback and retesting." src="../../assets/service-mesh-enterprise-guide/diagram-03.png" loading="lazy"></a><figcaption><p data-caption="">Figure 3. Rollout gates and rollback decision.</p><div class="image-meta"><a download href="../../assets/service-mesh-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>A production rollout moves from baseline measurement through enrollment and policy checks to expansion. A failed check leads to rollback and retesting.</p></details></div></figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Advance when</th>
+<th>Rollback action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Establish baseline</td>
+<td>Owners agree on normal traffic, SLOs, and failure thresholds</td>
+<td>Pause enrollment</td>
+</tr>
+<tr>
+<td>Enroll pilot</td>
+<td>Proxy coverage is healthy and critical callers still pass</td>
+<td>Restore prior enrollment after reviewing active mesh policies</td>
+</tr>
+<tr>
+<td>Enforce policy</td>
+<td>Allowed identities succeed and denied clients fail as expected</td>
+<td>Revert the policy change and repeat probes</td>
+</tr>
+<tr>
+<td>Shift traffic</td>
+<td>Canary satisfies SLOs at representative load</td>
+<td>Restore prior route weights and verify destination metrics</td>
+</tr>
+</tbody>
+</table></div>
+<p>Review policy dependencies before removing a waypoint or unenrolling a workload. Before uninstalling ambient components, remove ambient enrollment while the CNI and ztunnel are still running. <a href="https://istio.io/latest/docs/ambient/install/istioctl/">Istio ambient install and uninstall</a></p>
+<h2 id="section-12-11-observability-and-slos">11. Observability and SLOs</h2>
+<p>Collect TCP connection and bytes metrics from ztunnel. Collect HTTP request rate, error rate, and duration from proxies that handle HTTP and from application instrumentation. Break down latency by route and version where cardinality budgets allow. Track certificate and proxy health separately so an apparently healthy application does not hide an identity or configuration problem.</p>
+<h2 id="section-13-12-troubleshooting-runbook">12. Troubleshooting runbook</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>First checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>All callers fail</td>
+<td>Confirm Service ports and endpoints, Pod readiness, and healthy ztunnel coverage on both nodes</td>
+</tr>
+<tr>
+<td>One caller fails after mTLS enforcement</td>
+<td>Check caller enrollment, destination policy scope, and certificate or trust errors</td>
+</tr>
+<tr>
+<td>An enrolled caller is unexpectedly denied</td>
+<td>Compare its actual service account and trust domain with the <code>ALLOW</code> policy. Check any applicable <code>DENY</code> policies.</td>
+</tr>
+<tr>
+<td>HTTP rule appears ineffective</td>
+<td>Check waypoint readiness, traffic attachment, route status, request protocol, and direct or ingress traffic paths</td>
+</tr>
+<tr>
+<td>Tail latency rises after the rollout</td>
+<td>Compare pre- and post-change latency at similar load, then look at proxy CPU, queueing, retries, and upstream timing</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-bash">istioctl analyze -A
+istioctl ztunnel-config workloads -n istio-system
+kubectl -n istio-system get pods -o wide
+kubectl -n mesh-lab get service httpbin
+kubectl -n mesh-lab get endpointslice \
+  -l kubernetes.io/service-name=httpbin
+</code></pre>
+<h2 id="section-14-13-scale-upgrades-and-failure-domains">13. Scale, upgrades, and failure domains</h2>
+<p>Benchmark with production-like connection churn and payloads. Account for shared node-level proxy load and separate waypoint capacity. Test node drains, availability-zone outages, certificate renewal, and waypoint overload. Validate Kubernetes, Istio, and Gateway API compatibility before upgrading. Follow the upgrade order for the installed release and rehearse rollbacks in a nonproduction environment. <a href="https://istio.io/latest/docs/releases/supported-releases/">Istio supported releases</a></p>
+<h2 id="section-15-14-ownership-and-governance">14. Ownership and governance</h2>
+<p>Platform owners manage mesh controllers, trust, cluster-level policy, and upgrade cadence. Service teams own dependency maps, app-level access rules, and service SLOs. Use version-controlled policy, scoped RBAC, and review for changes that affect traffic across namespaces. Document who can execute and verify an emergency rollback.</p>
+<h2 id="section-16-15-common-mistakes">15. Common mistakes</h2>
+<ul>
+<li>Treating successful mTLS as evidence that only approved callers can connect.</li>
+<li>Enrolling services without checking scheduled jobs, health checks, ingress, and legacy clients.</li>
+<li>Assuming waypoint enrollment alone guarantees that every relevant request hits a Layer 7 policy.</li>
+<li>Measuring only average latency or enabling retries at several layers without a shared deadline.</li>
+</ul>
+<h2 id="section-17-16-production-readiness-checklist">16. Production readiness checklist</h2>
+<ul>
+<li>[ ] Critical dependencies, identities, protocols, probes, and ingress paths are documented.</li>
+<li>[ ] Allowed and denied cases are tested, including non-mesh and direct traffic where relevant.</li>
+<li>[ ] Availability and p99 latency meet the agreed thresholds at representative load.</li>
+<li>[ ] Proxy capacity, certificate health, and configuration errors are monitored.</li>
+<li>[ ] Routing and policy changes are versioned, reviewed, and reversible.</li>
+<li>[ ] The owning teams have rehearsed rollback and know how to verify recovery.</li>
+</ul>
+</article>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

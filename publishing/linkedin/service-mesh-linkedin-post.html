@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service Mesh LinkedIn drafts</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#linkedin">LinkedIn drafts</a><a href="../../SERVICE_MESH_LINKEDIN_POST.md">Markdown source</a></div></header>
+  <main>
+    <h1>Service Mesh LinkedIn drafts</h1>
+    <p class="lede">Choose a draft and replace the Medium URL placeholder before posting.</p>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+
+    <section class="pane"><h2>Discussion opener</h2><div class="toolbar"><button type="button" class="primary" data-copy="post-1">Copy post</button></div><pre class="linkedin-copy" id="post-1">Checkout can find Payments through Kubernetes DNS. How does Payments know the call actually came from Checkout?
+
+A service mesh can authenticate the workload making the connection. An authorization policy decides whether that identity is allowed to connect. I find that distinction helpful when planning a rollout. It gives the team two separate things to prove.
+
+I put together a walkthrough of the Istio ambient data path, mTLS, and the tests I’d run before enforcing a policy on a production service.
+
+[Paste Medium article URL]
+
+What would you validate first on your busiest service-to-service path?
+
+#ServiceMesh #Kubernetes #Istio #PlatformEngineering</pre></section>
+<section class="pane"><h2>Technical walkthrough</h2><div class="toolbar"><button type="button" class="primary" data-copy="post-2">Copy post</button></div><pre class="linkedin-copy" id="post-2">Three requests are worth testing before you enforce an Istio policy on a Kubernetes service.
+
+• A request from the intended workload identity succeeds.
+• A request from another enrolled identity is rejected.
+• A reachable plaintext client is rejected once strict mTLS applies.
+
+Those checks separate reachability, authentication, and authorization. If the service also requires an HTTP rule at a waypoint, test the destination through ingress and by Pod IP so you know where the rule takes effect.
+
+The article follows one request through ambient mode and shows where to start with a pilot.
+
+[Paste Medium article URL]
+
+#Istio #ServiceMesh #Kubernetes #SRE</pre></section>
+<section class="pane"><h2>Short post</h2><div class="toolbar"><button type="button" class="primary" data-copy="post-3">Copy post</button></div><pre class="linkedin-copy" id="post-3">A good first service mesh pilot can be one rule on one internal dependency. Verify that Checkout’s workload identity can reach Payments, test which callers are denied, and measure what the proxies add to tail latency.
+
+I wrote a practical walkthrough of the Istio ambient data path and how to stage that rollout.
+
+[Paste Medium article URL]
+
+#ServiceMesh #Istio #Kubernetes</pre></section>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

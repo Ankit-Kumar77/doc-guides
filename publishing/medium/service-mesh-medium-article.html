@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service Mesh in Practice: Identity, Traffic, and Kubernetes Rollouts</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../SERVICE_MESH_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Service Mesh in Practice: Identity, Traffic, and Kubernetes Rollouts</h1>
+    <p class="lede" id="subtitle">Follow a request through Istio ambient mode and see how to roll out workload identity without disrupting service traffic.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-where-the-mesh-fits">Where the mesh fits</a></li><li><a href="#section-2-what-happens-on-the-wire">What happens on the wire</a></li><li><a href="#section-3-separate-identity-from-permission">Separate identity from permission</a></li><li><a href="#section-4-add-http-policy-where-it-pays-off">Add HTTP policy where it pays off</a></li><li><a href="#section-5-roll-out-one-service-relationship-first">Roll out one service relationship first</a></li><li><a href="#section-6-key-takeaways">Key takeaways</a></li></ol></details>
+<article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/service-mesh-medium-article/cover.png"><img alt="Service mesh cover. Checkout calls Payments across a network boundary where the mesh authenticates the workload connection." src="../../assets/service-mesh-medium-article/cover.png" loading="lazy"></a><figcaption><div class="image-meta"><a download href="../../assets/service-mesh-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>Service mesh cover. Checkout calls Payments across a network boundary where the mesh authenticates the workload connection.</p></details></div></figcaption></figure>
+<p>Checkout calls Payments every time someone places an order. Kubernetes gives Checkout a stable name for Payments, but the Payments team still has to answer a harder question. Which workload made the call, and should it be allowed?</p>
+<p>A service mesh puts part of that decision in the network path. Proxies can authenticate services, apply traffic policies, and record request metrics for traffic they handle. The application still owns business rules such as whether a shopper can access a particular order.</p>
+<h2 id="section-1-where-the-mesh-fits">Where the mesh fits</h2>
+<p>A typical request has two legs. A browser reaches your application through an ingress gateway. Once inside, Checkout calls Payments over the internal service network. That second leg is called <strong>east-west traffic</strong>, and it is the one we will focus on.</p>
+<p>Kubernetes Services and DNS still give callers stable endpoints. NetworkPolicies can constrain which Pods may exchange traffic when the CNI supports them. A mesh adds authenticated workload identity and, where an HTTP-aware proxy is in the path, request-level policy and telemetry.</p>
+<h2 id="section-2-what-happens-on-the-wire">What happens on the wire</h2>
+<p>In a sidecar deployment, a proxy runs with each enrolled workload. In Istio ambient mode, a node-level proxy called <strong>ztunnel</strong> provides Layer 4 transport and identity. If a destination needs HTTP-aware features, you can enroll it with a <strong>waypoint</strong>, a separate proxy that applies Layer 7 policies to the traffic it handles.</p>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/service-mesh-medium-article/diagram-01.png"><img alt="Checkout sends traffic through its node ztunnel. The encrypted tunnel goes to the destination node ztunnel, which forwards to Payments." src="../../assets/service-mesh-medium-article/diagram-01.png" loading="lazy"></a><figcaption><p data-caption="">Figure 1. An enrolled Checkout workload reaches Payments through the ambient Layer 4 data path.</p><div class="image-meta"><a download href="../../assets/service-mesh-medium-article/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>Checkout sends traffic through its node ztunnel. The encrypted tunnel goes to the destination node ztunnel, which forwards to Payments.</p></details></div></figcaption></figure>
+<p>For a simple Layer 4 flow between two enrolled workloads, the source ztunnel sends traffic through an authenticated, encrypted tunnel to the destination ztunnel. The application can still call <code>http://payments</code>; the proxy-to-proxy connection is what the mesh protects in this example. <a href="https://istio.io/latest/docs/ambient/architecture/data-plane/">Istio ambient data plane</a></p>
+<h2 id="section-3-separate-identity-from-permission">Separate identity from permission</h2>
+<p><strong>mTLS</strong> encrypts the connection and gives both ends a way to authenticate their peer. <strong>Authorization</strong> decides which of those identities can call the service. If Checkout and Inventory both have valid mesh identities, either can authenticate. A policy on Payments determines whether Inventory can actually connect.</p>
+<p>In Istio, you can use <code>PeerAuthentication</code> to require mTLS on incoming connections. Apply this example in a test namespace after mapping its callers and confirming their enrollment.</p>
+<pre><code class="language-yaml">apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: require-mtls
+  namespace: shop
+spec:
+  mtls:
+    mode: STRICT
+</code></pre>
+<p>Run a positive test from an enrolled client and a negative test from a reachable non-mesh client. Confirm the rule is responsible for the rejection by comparing with the pre-policy baseline. <a href="https://istio.io/latest/docs/reference/config/security/peer_authentication/">Istio PeerAuthentication reference</a></p>
+<h2 id="section-4-add-http-policy-where-it-pays-off">Add HTTP policy where it pays off</h2>
+<p>Use a waypoint when you need to make decisions based on an HTTP method, path, header, or route. A waypoint can also give you HTTP request rates, error rates, and duration metrics for the traffic it sees.</p>
+<p>Suppose you want to send 5% of requests to Payments v2. A route with weighted backends gives you a small initial rollout. Compare errors and latency across the two versions and keep the prior weights ready to restore. If an HTTP rule protects sensitive operations, test direct Pod-IP traffic and traffic from ingress or outside the mesh. The waypoint enrollment label expresses routing intent, and Istio documents cases where traffic can still go directly to the backend. <a href="https://istio.io/latest/docs/ambient/usage/waypoint/">Istio waypoint configuration</a></p>
+<h2 id="section-5-roll-out-one-service-relationship-first">Roll out one service relationship first</h2>
+<ol>
+<li><strong>Pick a caller and a destination.</strong> Record their service accounts, ports, existing policies, and any jobs or probes that depend on them.</li>
+<li><strong>Measure a baseline.</strong> Capture success rate, tail latency, and proxy resource usage before and after enrollment under comparable load.</li>
+<li><strong>Test the policy.</strong> Verify an approved caller succeeds, an authenticated but unauthorized caller fails, and plaintext fails wherever strict mTLS applies.</li>
+<li><strong>Practice the rollback.</strong> Restore the prior route or policy and verify the same requests again before expanding the rollout.</li>
+</ol>
+<h2 id="section-6-key-takeaways">Key takeaways</h2>
+<p>Start with an outcome you can test, such as “Payments accepts connections from Checkout’s service account.” Enable Layer 7 features when you have a concrete HTTP-specific need. If you can prove both allowed and denied behavior under load and reverse the change safely, you have a baseline for expanding to the next service.</p>
+</article>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

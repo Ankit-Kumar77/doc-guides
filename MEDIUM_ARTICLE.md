@@ -4,17 +4,7 @@
 
 ![Kubernetes Ingress — From request to backend. Client request → Ingress controller → Service and Pods.](assets/kubernetes-ingress-medium-article/cover.png)
 
-Imagine walking into a massive 50-story corporate skyscraper.
-
-You don’t build a dedicated private elevator and exterior steel staircase for every single office inside the building. That would cost millions, look ridiculous, and become an operational nightmare.
-
-Instead, the building has **one main revolving door**, a **security front desk**, and an **elevator dispatch board** that reads your badge and sends you to Floor 14, Room B.
-
-In Kubernetes, **Ingress is that revolving door and dispatch desk.**
-
-Yet, for many developers and DevOps engineers, Ingress remains one of the most misunderstood concepts in cloud networking. Why do we need it if we already have Services? Why does applying an Ingress YAML sometimes do absolutely nothing? And what is the real packet path when someone visits your domain?
-
-Let’s demystify Kubernetes Ingress once and for all—no fluff, just clean mental models, real architecture, and practical takeaways.
+You want `app.example.com/` to reach your frontend and `app.example.com/api` to reach your backend. Kubernetes Services give those applications stable destinations inside the cluster. An Ingress rule describes how requests at the edge should reach each Service, and an Ingress controller applies the rule.
 
 ## The cost of exposing services individually
 
@@ -27,7 +17,7 @@ Historically, we had two main choices:
 1. **`NodePort`:** Opens a high port (e.g., `31452`) on every single node in your cluster.
    * *The catch:* You have to expose your node IP addresses directly, manage non-standard ports, and configure your own external routing.
 2. **`LoadBalancer`:** Tells your cloud provider (AWS, GCP, Azure) to provision a dedicated cloud load balancer (like an AWS NLB).
-   * *The catch:* If you have 25 microservices, you provision 25 cloud load balancers. At ~$20–$30/month per balancer plus data processing fees, your cloud bill explodes before you’ve even shipped to production.
+   * Exposing many Services this way can add infrastructure and operating costs. Check your provider’s pricing and how its load-balancer integration handles each Service.
 
 ![Without ingress: the expensive sprawl](assets/kubernetes-ingress-medium-article/illustration-01.png)
 
@@ -39,14 +29,7 @@ That’s where **Ingress** enters the picture.
 
 ## Ingress resources and controllers
 
-Here is the single biggest trap beginners fall into:
-
-> **Creating an Ingress YAML file does NOT route any traffic by itself.**
-
-Think of it like this:
-
-* **The Ingress Resource** is a **Menu**. It lists what dishes are available and their prices (hosts, paths, target services).
-* **The Ingress Controller** is the **Chef and Kitchen Staff**. Without them, the menu is just a piece of paper sitting on an empty table.
+The **Ingress resource** declares host and path rules. The **Ingress controller** watches resources it is configured to handle and implements those rules using its proxy or load balancer. A matching `IngressClass` tells Kubernetes which controller should handle the object. [Kubernetes Ingress documentation](https://kubernetes.io/docs/concepts/services-networking/ingress/)
 
 ![Ingress resources and controllers](assets/kubernetes-ingress-medium-article/illustration-02.png)
 
@@ -64,17 +47,13 @@ What actually happens when a user navigates to `https://api.myapp.com/v1/users`?
 
 *Figure 3. From browser to backend Pod.*
 
-### The SRE Secret: Bypassing `kube-proxy`
+### How the proxy reaches the backend
 
-Here is an architectural nuance that surprises many senior engineers:
-
-When traffic hits the Ingress Controller, **it does not proxy through the virtual `ClusterIP` address or rely on `kube-proxy` iptables**.
-
-Instead, modern Ingress Controllers watch Kubernetes **`EndpointSlices`** directly. The controller maintains an in-memory pool of healthy, live Pod IPs and establishes a direct socket connection to the target container. This eliminates double-NAT latency and gives you faster, more reliable connections.
+The rule references a Service and its port. Some controllers send traffic to backend endpoints directly, while others use the Service IP or a provider-specific target. Check your controller’s data path before debugging `kube-proxy`, Pod connectivity, or health checks. [Traefik Kubernetes Ingress provider](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/)
 
 ## Anatomy of an Ingress manifest
 
-Here is what a modern, clean Ingress manifest looks like in Kubernetes v1.24+:
+This example assumes an installed controller with an IngressClass named `public`, two Services in the `production` namespace, and a TLS Secret for the host. Substitute the class, hostname, and Service names used in your cluster.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -82,14 +61,8 @@ kind: Ingress
 metadata:
   name: platform-gateway
   namespace: production
-  annotations:
-    # Tell the controller to redirect all HTTP to HTTPS
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    # Prevent giant uploads from exhausting proxy memory
-    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
 spec:
-  # Explicitly bind to your installed controller class
-  ingressClassName: nginx
+  ingressClassName: public
   
   # Centralized TLS Termination
   tls:
@@ -123,20 +96,15 @@ spec:
 
 ### Key Elements to Notice:
 
-1. **`ingressClassName: nginx`:** In older versions, people used annotations like `kubernetes.io/ingress.class`. Today, `IngressClass` is a first-class object that cleanly supports multiple controllers (e.g., internal vs. public-facing) in the same cluster.
+1. **`ingressClassName`** selects the installed class. Check the names with `kubectl get ingressclass`.
 2. **`pathType: Prefix`:** Strict element-wise prefix matching. `/api` matches `/api/v1` and `/api/health`, but safely ignores `/apiv2`.
-3. **`spec.tls`:** Decrypts SSL at the edge using a standard Kubernetes Secret (`kubernetes.io/tls`). You can easily automate this with **`cert-manager`** and Let’s Encrypt so your certificates renew automatically 30 days before expiration.
+3. **`spec.tls`** names the Secret used for TLS at the edge. Configure HTTP-to-HTTPS redirects separately according to the controller’s documentation.
 
 ## Choosing an Ingress controller
 
-There is no single "best" controller—it depends on your stack:
+For an existing Ingress deployment, evaluate a maintained controller against your required TLS behavior, routing, and annotations. Traefik is one option that supports the Ingress API. Envoy Gateway is an option when choosing Gateway API. [Traefik Ingress provider](https://doc.traefik.io/traefik/reference/install-configuration/providers/kubernetes/kubernetes-ingress/) · [Envoy Gateway quickstart](https://gateway.envoyproxy.io/docs/tasks/quickstart/)
 
-| Controller | Engine Under the Hood | Why People Love It | Best Fit |
-| :--- | :--- | :--- | :--- |
-| **ingress-nginx** | NGINX + Lua | The classic. Millions of tutorials, rock solid for standard web traffic. | General-purpose web apps & learning |
-| **Traefik** | Pure Go | Zero reload delays, native Let’s Encrypt, auto-discovery. | Microservices & container-native teams |
-| **Envoy Gateway** | Envoy (C++) | Blazing fast, dynamic xDS configuration, gRPC & HTTP/3 native. | High-scale platforms & modern Gateway API |
-| **Kong** | OpenResty | Powerful plugin marketplace (auth, rate-limiting, transformations). | API Gateways & developer platforms |
+The Kubernetes community retired its `ingress-nginx` controller in March 2026. Existing deployments can keep serving traffic, but the project no longer issues fixes or security updates. Inventory any controller-specific annotations and test their replacements before moving traffic. [Kubernetes retirement announcement](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
 
 ## Common Ingress pitfalls
 
@@ -148,7 +116,7 @@ There is no single "best" controller—it depends on your stack:
 ### 2. The 502 Bad Gateway
 
 * **Cause:** The Ingress Controller tried to forward traffic, but the Pod refused the connection.
-* **Fix:** Check your Service `port` vs. your container’s `containerPort`. Make sure your application binds to `0.0.0.0`, not `127.0.0.1`!
+* **Fix:** Check the Ingress backend’s Service `port`, the Service `targetPort`, and the port and protocol the application actually listens on.
 
 ### 3. The 503 Service Unavailable
 
@@ -162,11 +130,7 @@ There is no single "best" controller—it depends on your stack:
 
 ## When to consider Gateway API
 
-If you’ve been following recent Kubernetes releases, you’ve likely seen buzz around the **Gateway API**.
-
-Does it replace Ingress?
-
-Eventually, yes. The Gateway API was born because Ingress grew too simple for complex enterprise needs—leading to an unruly mess of custom vendor annotations.
+The Ingress API is stable and frozen. Consider Gateway API when you need weighted routes, clearer separation between gateway and route ownership, or cross-namespace backends. Check the features supported by your chosen implementation. [Kubernetes Ingress documentation](https://kubernetes.io/docs/concepts/services-networking/ingress/) · [Gateway API conformance](https://gateway-api.sigs.k8s.io/concepts/conformance/)
 
 Gateway API splits configuration across three distinct personas:
 
@@ -174,13 +138,11 @@ Gateway API splits configuration across three distinct personas:
 * **Cluster Ops / SREs** configure the `Gateway` (listeners, ports, IP bindings).
 * **Application Developers** own their own `HTTPRoute` or `GRPCRoute` in their respective namespaces.
 
-If you are building a greenfield platform today, exploring Gateway API is well worth it. But for hundreds of thousands of production clusters worldwide, **Ingress remains the battle-tested standard**.
-
 ## Key takeaways
 
 - **Consolidate:** One external Load Balancer + Ingress Controller beats paying for dozens of individual Cloud LBs.
 - **Remember the Pair:** Ingress Resource = declaration; Ingress Controller = actual proxy engine.
-- **Direct to Pods:** Modern controllers bypass `kube-proxy` to route directly to Pod IPs via EndpointSlices.
-- **Automate Security:** Pair Ingress with `cert-manager` for set-and-forget TLS encryption.
+- **Test the route:** Verify the host and path, then check the Service port, ready endpoints, and upstream protocol.
+- **Check controller support:** Confirm the class, policy behavior, and certificate renewal strategy before deploying.
 
 *What Ingress Controller are you using in your production clusters? Drop your thoughts or questions in the comments below!*
