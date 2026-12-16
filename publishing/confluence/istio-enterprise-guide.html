@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Istio Enterprise Guide</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../ISTIO_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Istio Enterprise Guide</h1>
+
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-architecture-and-ownership">1. Architecture and ownership</a></li><li><a href="#section-3-2-sidecar-enrollment-and-capacity">2. Sidecar enrollment and capacity</a></li><li><a href="#section-4-3-request-routing-and-policy-objects">3. Request routing and policy objects</a></li><li><a href="#section-5-4-hands-on-bookinfo-lab">4. Hands-on Bookinfo lab</a></li><li><a href="#section-6-5-authentication-and-authorization">5. Authentication and authorization</a></li><li><a href="#section-7-6-traffic-management-and-resilience">6. Traffic management and resilience</a></li><li><a href="#section-8-7-observability-and-troubleshooting">7. Observability and troubleshooting</a></li><li><a href="#section-9-8-revision-upgrades-and-rollback">8. Revision upgrades and rollback</a></li><li><a href="#section-10-9-production-readiness-checklist">9. Production readiness checklist</a></li></ol></details>
+<article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform engineers, SREs, Kubernetes administrators, and application owners</li>
+<li><strong>Target engine</strong> — Kubernetes with supported Istio sidecar mode and matching <code>istioctl</code></li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / Service Networking</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>This guide covers Istio sidecar architecture, Kubernetes enrollment, request routing, policy, diagnostics, and production upgrades. The lab uses Bookinfo to shift Reviews traffic and verify configuration from the Product Page sidecar. Agree on service-level rollback thresholds before moving production traffic.</p>
+<h2 id="section-2-1-architecture-and-ownership">1. Architecture and ownership</h2>
+<p><code>istiod</code> derives proxy configuration from service discovery and policy. Envoy sidecars enforce the configuration in application traffic paths. Gateways serve traffic across network boundaries and have their own configuration and scaling requirements. Scope policy ownership by namespace, and assign a platform owner for control-plane health and shared gateways. <a href="https://istio.io/latest/docs/ops/deployment/architecture/">Istio deployment architecture</a></p>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/istio-enterprise-guide/diagram-01.png"><img alt="Kubernetes and Istio configuration feed istiod, which distributes configuration to Envoy data-plane proxies." loading="lazy" src="../../assets/istio-enterprise-guide/diagram-01.png"></a><figcaption><p data-caption="">Figure 1. Configuration flows from the Kubernetes API to the proxies.</p><div class="image-meta"><a download href="../../assets/istio-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>Kubernetes and Istio configuration feed istiod, which distributes configuration to Envoy data-plane proxies.</p></details></div></figcaption></figure>
+<h2 id="section-3-2-sidecar-enrollment-and-capacity">2. Sidecar enrollment and capacity</h2>
+<p>Enable injection before creating lab workloads. For an existing Deployment, changing its namespace label does not add sidecars to current Pods. Roll the workload according to its disruption budget and verify the replacement Pods contain <code>istio-proxy</code>. Ensure the intended injection label or revision tag is selected before the rollout. <a href="https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/">Sidecar injection</a></p>
+<p>Budget proxy CPU and memory alongside application capacity. Test representative connection counts, request throughput, and timeout behavior before deploying to peak traffic workloads.</p>
+<h2 id="section-4-3-request-routing-and-policy-objects">3. Request routing and policy objects</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Resource</th>
+<th>Purpose</th>
+<th>What to verify</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>VirtualService</code></td>
+<td>Match and route requests to destinations</td>
+<td>Host, route order, destination and weights</td>
+</tr>
+<tr>
+<td><code>DestinationRule</code></td>
+<td>Define subsets and upstream traffic policy</td>
+<td>Workload labels, policy scope, port and TLS mode</td>
+</tr>
+<tr>
+<td><code>PeerAuthentication</code></td>
+<td>Configure incoming mTLS requirements</td>
+<td>Caller and destination enrollment, namespace or workload scope</td>
+</tr>
+<tr>
+<td><code>AuthorizationPolicy</code></td>
+<td>Control access to destination workloads</td>
+<td>Intended identities and observed allow and deny outcomes</td>
+</tr>
+<tr>
+<td><code>Telemetry</code></td>
+<td>Configure supported metrics, logging, and tracing</td>
+<td>Provider settings, sampling, privacy, and cardinality</td>
+</tr>
+</tbody>
+</table></div>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/istio-enterprise-guide/diagram-02.png"><img alt="The VirtualService selects v1 or v3. The DestinationRule defines which labels belong to each subset." loading="lazy" src="../../assets/istio-enterprise-guide/diagram-02.png"></a><figcaption><p data-caption="">Figure 2. Traffic weights select named subsets, whose membership comes from workload labels.</p><div class="image-meta"><a download href="../../assets/istio-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>The VirtualService selects v1 or v3. The DestinationRule defines which labels belong to each subset.</p></details></div></figcaption></figure>
+<h2 id="section-5-4-hands-on-bookinfo-lab">4. Hands-on Bookinfo lab</h2>
+<p>Use a disposable supported Kubernetes cluster. Install a supported Istio release with the matching <code>istioctl</code>, and run from the extracted release so <code>samples/</code> exists. The lab uses the <code>minimal</code> profile and internal traffic. It needs no ingress gateway. <a href="https://istio.io/latest/docs/releases/supported-releases/">Supported releases</a> · <a href="https://istio.io/latest/docs/setup/additional-setup/config-profiles/">Installation profiles</a></p>
+<h3>Install Istio and deploy the samples</h3>
+<pre><code class="language-bash">kubectl config current-context
+istioctl install --set profile=minimal
+kubectl create namespace bookinfo
+kubectl label namespace bookinfo istio-injection=enabled
+kubectl -n bookinfo apply -f samples/bookinfo/platform/kube/bookinfo.yaml
+kubectl -n bookinfo apply -f samples/curl/curl.yaml
+kubectl -n bookinfo rollout status deployment/productpage-v1 --timeout=180s
+kubectl -n bookinfo rollout status deployment/reviews-v1 --timeout=180s
+kubectl -n bookinfo rollout status deployment/reviews-v3 --timeout=180s
+kubectl -n bookinfo rollout status deployment/curl --timeout=180s
+kubectl -n bookinfo get pods
+</code></pre>
+<p>Verify sidecar injection and test Product Page from the curl Deployment before applying routing. <a href="https://istio.io/latest/docs/examples/bookinfo/">Bookinfo sample</a></p>
+<pre><code class="language-bash">kubectl -n bookinfo exec deploy/curl -c curl -- \
+  curl --fail --silent --show-error --max-time 10 \
+  http://productpage:9080/productpage
+</code></pre>
+<h3>Define and apply the 90/10 split</h3>
+<p>Save these resources as <code>reviews-routing.yaml</code>. If the cluster uses a custom DNS domain, update the fully qualified host in both resources.</p>
+<pre><code class="language-yaml">apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: reviews
+  namespace: bookinfo
+spec:
+  host: reviews.bookinfo.svc.cluster.local
+  subsets:
+    - name: v1
+      labels:
+        version: v1
+    - name: v3
+      labels:
+        version: v3
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: reviews
+  namespace: bookinfo
+spec:
+  hosts:
+    - reviews.bookinfo.svc.cluster.local
+  http:
+    - route:
+        - destination:
+            host: reviews.bookinfo.svc.cluster.local
+            subset: v1
+          weight: 90
+        - destination:
+            host: reviews.bookinfo.svc.cluster.local
+            subset: v3
+          weight: 10
+</code></pre>
+<pre><code class="language-bash">kubectl apply -f reviews-routing.yaml
+istioctl analyze -n bookinfo
+istioctl proxy-status
+istioctl proxy-config routes deployment/productpage-v1 -n bookinfo
+istioctl proxy-config endpoints deployment/productpage-v1 -n bookinfo
+</code></pre>
+<p>Repeat the Product Page request. Reviews v1 has no stars and v3 displays red stars. A small request sample can demonstrate that both paths are reachable. Use version-tagged request metrics and representative load to assess the distribution. <a href="https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/">Istio traffic shifting</a></p>
+<h3>Roll back and clean up</h3>
+<p>Change the <code>v1</code> and <code>v3</code> weights to <code>100</code> and <code>0</code>, then reapply the manifest. Confirm the caller proxy receives the new route and repeat the same traffic check. Delete the <code>bookinfo</code> namespace when finished on the disposable cluster.</p>
+<h2 id="section-6-5-authentication-and-authorization">5. Authentication and authorization</h2>
+<p>Use a distinct Kubernetes service account per workload identity, monitor certificate issuance, and document trust ownership and rotation. Apply strict mTLS to a scoped pilot after identifying all callers and probes. Follow it with authorization rules when callers need different permissions. Test authorized, authenticated-but-denied, and plaintext clients on the intended paths. <a href="https://istio.io/latest/docs/reference/config/security/peer_authentication/">PeerAuthentication</a> · <a href="https://istio.io/latest/docs/reference/config/security/authorization-policy/">AuthorizationPolicy</a></p>
+<h2 id="section-7-6-traffic-management-and-resilience">6. Traffic management and resilience</h2>
+<p>Set timeout and retry policy against the end-to-end deadline. Coordinate retries with clients and gateways and restrict them to operations safe to repeat. Track request errors, retry attempts, and tail latency as you change weights. For an external route, test listener TLS, host matching, and gateway configuration separately from the internal Service route.</p>
+<h2 id="section-8-7-observability-and-troubleshooting">7. Observability and troubleshooting</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>First checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Caller absent from proxy status</td>
+<td>Check injection, proxy readiness, revision assignment, and connectivity to <code>istiod</code></td>
+</tr>
+<tr>
+<td>Expected route missing</td>
+<td>Inspect the caller’s routes, matching host, config scope, and any competing route</td>
+</tr>
+<tr>
+<td>Canary receives no requests</td>
+<td>Confirm subset labels, ready endpoints, and version-specific counters</td>
+</tr>
+<tr>
+<td>Requests fail after security policy</td>
+<td>Verify peer identity and scope. Compare approved and denied paths and distinguish transport rejection from HTTP denial.</td>
+</tr>
+<tr>
+<td>Tail latency rises after a shift</td>
+<td>Compare versions at similar load, then check proxy saturation, upstream timing, and retry amplification</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use Envoy route and endpoint inspection alongside application logs and SLOs. Configure trace propagation in the application so downstream spans can be correlated. Review access-log data exposure and limit metrics cardinality. <a href="https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/">Proxy diagnostics</a> · <a href="https://istio.io/latest/docs/concepts/observability/">Istio observability</a></p>
+<h2 id="section-9-8-revision-upgrades-and-rollback">8. Revision upgrades and rollback</h2>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/istio-enterprise-guide/diagram-03.png"><img alt="An Istio upgrade runs a candidate revision alongside the current one, moves a pilot workload, verifies policy and service signals, then expands or rolls back." loading="lazy" src="../../assets/istio-enterprise-guide/diagram-03.png"></a><figcaption><p data-caption="">Figure 3. Revision-based upgrade with a pilot and rollback gate.</p><div class="image-meta"><a download href="../../assets/istio-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>An Istio upgrade runs a candidate revision alongside the current one, moves a pilot workload, verifies policy and service signals, then expands or rolls back.</p></details></div></figcaption></figure>
+<ol>
+<li>Confirm the upgrade path, Kubernetes compatibility, and mixed-version constraints for the two releases.</li>
+<li>Install the candidate control plane revision beside the existing one. Verify revision health and use matching diagnostic tooling.</li>
+<li>Move a pilot namespace or workload group to the candidate revision using the documented injection labels or revision tags, then roll its Pods.</li>
+<li>Verify sidecar revision, proxy sync, representative traffic, authorization, and SLOs. If the pilot fails, restore the previous revision assignment, roll the pilot again, and recheck service behavior.</li>
+<li>Expand in stages. Retire the old revision after confirming there are no dependent sidecars or gateways and the rollback window has expired. <a href="https://istio.io/latest/docs/setup/upgrade/canary/">Istio canary upgrades</a></li>
+</ol>
+<h2 id="section-10-9-production-readiness-checklist">9. Production readiness checklist</h2>
+<ul>
+<li>[ ] Supported Kubernetes and Istio versions and upgrade path verified.</li>
+<li>[ ] Control plane, gateways, and sidecars have resource and availability targets.</li>
+<li>[ ] Route weights, subset membership, and caller proxy state verified under load.</li>
+<li>[ ] Required security paths tested for allowed and denied traffic.</li>
+<li>[ ] Service owners can identify and restore the previous route and revision.</li>
+<li>[ ] Data-plane telemetry and control-plane health have alert owners.</li>
+</ul>
+</article>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

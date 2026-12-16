@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Istio in Practice: From Routing Rules to Envoy Sidecars</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../ISTIO_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Istio in Practice: From Routing Rules to Envoy Sidecars</h1>
+    <p class="lede" id="subtitle">Follow a Kubernetes request through Istio, send a share of traffic to a canary, and verify what the proxy actually loaded.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-follow-the-request">Follow the request</a></li><li><a href="#section-2-read-the-route-and-the-destination-together">Read the route and the destination together</a></li><li><a href="#section-3-verify-what-the-caller-proxy-loaded">Verify what the caller proxy loaded</a></li><li><a href="#section-4-treat-upgrades-and-authorization-as-separate-changes">Treat upgrades and authorization as separate changes</a></li><li><a href="#section-5-key-takeaways">Key takeaways</a></li></ol></details>
+<article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/istio-medium-article/cover.png"><img alt="Istio cover showing the configuration path from Kubernetes through istiod to Envoy." loading="lazy" src="../../assets/istio-medium-article/cover.png"></a><figcaption><div class="image-meta"><a download href="../../assets/istio-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>Istio cover showing the configuration path from Kubernetes through istiod to Envoy.</p></details></div></figcaption></figure>
+<p>You deploy a second version of Reviews and want to send it 10% of the requests from Product Page. Kubernetes keeps the Pods running and gives Reviews a stable Service. Istio lets you express the split and check whether the client proxy received it before traffic grows.</p>
+<h2 id="section-1-follow-the-request">Follow the request</h2>
+<p>In Istio sidecar mode, Envoy runs alongside each enrolled application. For a typical HTTP call, the caller’s proxy selects the upstream destination and the receiving sidecar forwards the request to the app. <code>istiod</code> converts Kubernetes and Istio configuration into proxy configuration and distributes it. The application request travels through the data plane. <a href="https://istio.io/latest/docs/ops/deployment/architecture/">Istio architecture</a></p>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/istio-medium-article/diagram-01.png"><img alt="Product Page calls its local Envoy, which routes the request to a Reviews subset. The destination Envoy forwards the call to Reviews." loading="lazy" src="../../assets/istio-medium-article/diagram-01.png"></a><figcaption><p data-caption="">Figure 1. The request crosses the caller and destination proxies.</p><div class="image-meta"><a download href="../../assets/istio-medium-article/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>Product Page calls its local Envoy, which routes the request to a Reviews subset. The destination Envoy forwards the call to Reviews.</p></details></div></figcaption></figure>
+<h2 id="section-2-read-the-route-and-the-destination-together">Read the route and the destination together</h2>
+<p>A <code>VirtualService</code> describes how requests to a host should route. A <code>DestinationRule</code> defines named subsets of that Service using workload labels and can configure upstream connection policies. The names in the <code>VirtualService</code> must match subsets declared for the same host. <code>v1</code> and <code>v3</code> in this example identify Bookinfo’s Reviews versions. <a href="https://istio.io/latest/docs/reference/config/networking/virtual-service/">VirtualService reference</a> · <a href="https://istio.io/latest/docs/reference/config/networking/destination-rule/">DestinationRule reference</a></p>
+<p>Assume the <code>bookinfo</code> namespace already has the Reviews Service, a <code>DestinationRule</code> for that host with <code>v1</code> and <code>v3</code> subsets, and healthy endpoints for both versions.</p>
+<pre><code class="language-yaml">apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: reviews
+  namespace: bookinfo
+spec:
+  hosts:
+    - reviews.bookinfo.svc.cluster.local
+  http:
+    - route:
+        - destination:
+            host: reviews.bookinfo.svc.cluster.local
+            subset: v1
+          weight: 90
+        - destination:
+            host: reviews.bookinfo.svc.cluster.local
+            subset: v3
+          weight: 10
+</code></pre>
+<p>The weights are distribution targets over many matching requests. They are independent of how many Pods run each version. Before increasing the weight, compare error rate and tail latency by version and check the sample size. Keep the previous manifest so you can restore it quickly. <a href="https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/">Istio traffic shifting</a></p>
+<h2 id="section-3-verify-what-the-caller-proxy-loaded">Verify what the caller proxy loaded</h2>
+<p>Start with <code>istioctl analyze</code> to catch common configuration problems and <code>istioctl proxy-status</code> to see whether the caller proxy is connected and in sync. Then inspect the route and endpoint views for the Product Page sidecar.</p>
+<pre><code class="language-bash">istioctl analyze -n bookinfo
+istioctl proxy-status
+istioctl proxy-config routes deployment/productpage-v1 -n bookinfo
+istioctl proxy-config endpoints deployment/productpage-v1 -n bookinfo
+</code></pre>
+<p>If the weighted route is present and the canary cluster has no ready endpoints, check the Reviews Service selector, the subset labels, and the Pods’ readiness. If the route is missing, check the route host, scope, and proxy sync state. <a href="https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/">Debugging Envoy and Istiod</a></p>
+<h2 id="section-4-treat-upgrades-and-authorization-as-separate-changes">Treat upgrades and authorization as separate changes</h2>
+<p>When changing versions of Istio itself, use the supported revision-based upgrade process to move a pilot workload onto the new control plane and verify its new sidecar. For transport enforcement, use <code>PeerAuthentication</code> to require mTLS and <code>AuthorizationPolicy</code> to control who may call a service. Test permitted and denied traffic before expanding policy. <a href="https://istio.io/latest/docs/setup/upgrade/canary/">Istio canary upgrades</a> · <a href="https://istio.io/latest/docs/concepts/security/">Istio security concepts</a></p>
+<h2 id="section-5-key-takeaways">Key takeaways</h2>
+<p>Read the route, subset labels, and caller proxy configuration together. Shift traffic in observable increments and validate each increment against version-specific metrics. If the canary fails its checks, restore the previous route and confirm the proxy and live traffic reflect it.</p>
+</article>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

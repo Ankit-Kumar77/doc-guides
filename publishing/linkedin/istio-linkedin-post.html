@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Istio LinkedIn drafts</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#linkedin">LinkedIn drafts</a><a href="../../ISTIO_LINKEDIN_POST.md">Markdown source</a></div></header>
+  <main>
+    <h1>Istio LinkedIn drafts</h1>
+    <p class="lede">Choose a draft and replace the Medium URL placeholder before posting.</p>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+
+    <section class="pane"><h2>Discussion opener</h2><div class="toolbar"><button type="button" data-copy="post-1" class="primary">Copy post</button></div><pre class="linkedin-copy" id="post-1">You set a 90/10 split in Istio. How do you tell whether Envoy actually loaded it?
+
+I check the route on the caller’s proxy, then check whether the named subset has ready endpoints. That helps distinguish a missing or stale route from a canary that has nowhere to send requests.
+
+I wrote an Istio walkthrough using Bookinfo to show how VirtualService, DestinationRule, and Envoy fit together during a rollout.
+
+[Paste Medium article URL]
+
+#Istio #Kubernetes #ServiceMesh #SRE</pre></section>
+<section class="pane"><h2>Technical walkthrough</h2><div class="toolbar"><button type="button" data-copy="post-2" class="primary">Copy post</button></div><pre class="linkedin-copy" id="post-2">For an Istio traffic shift, I look at three things together.
+
+• VirtualService tells me which subset should receive requests and at what weight.
+• DestinationRule tells me which workload labels define that subset.
+• The caller’s Envoy config tells me which routes and endpoints the proxy received.
+
+Then I compare error rate and tail latency by version before increasing traffic. The walkthrough includes the route manifest and the proxy inspection commands.
+
+[Paste Medium article URL]
+
+#Istio #Envoy #Kubernetes #PlatformEngineering</pre></section>
+<section class="pane"><h2>Short post</h2><div class="toolbar"><button type="button" data-copy="post-3" class="primary">Copy post</button></div><pre class="linkedin-copy" id="post-3">An Istio canary is easier to debug when you check both the configured weight and the endpoints Envoy sees. I put together a practical guide to routing, proxy inspection, and rollback using Bookinfo.
+
+[Paste Medium article URL]
+
+#Istio #Kubernetes #ServiceMesh</pre></section>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>
