@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keycloak in Practice: Your First OpenID Connect Sign-In</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#medium">Medium articles</a><a href="../../KEYCLOAK_MEDIUM_ARTICLE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Keycloak in Practice: Your First OpenID Connect Sign-In</h1>
+    <p class="lede" id="subtitle">Connect a browser app to Keycloak, follow the authorization-code flow with PKCE, and learn what your API needs to verify.</p>
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="subtitle">Copy subtitle</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title and subtitle into Medium, then paste the body. Replace each upload marker with its PNG. If a code example pastes as regular text, insert a Medium code block and paste the example into it. <a href="https://help.medium.com/hc/en-us/articles/225168768-Writing-and-publishing-your-first-story">Medium image uploads</a> · <a href="https://help.medium.com/hc/en-us/articles/35756844492439-Using-code-blocks-and-inline-code">Medium code blocks</a></p>
+    <p><a href="../medium-images.zip" download>Download the Medium article PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-1-start-with-the-realm-client-and-user">1. Start with the realm, client, and user</a></li><li><a href="#section-2-2-run-keycloak-locally">2. Run Keycloak locally</a></li><li><a href="#section-3-3-register-a-browser-application">3. Register a browser application</a></li><li><a href="#section-4-4-sign-in-from-the-browser-app">4. Sign in from the browser app</a></li><li><a href="#section-5-5-use-the-right-token-at-the-right-boundary">5. Use the right token at the right boundary</a></li><li><a href="#section-6-6-move-toward-production">6. Move toward production</a></li><li><a href="#section-7-key-takeaways">Key takeaways</a></li></ol></details>
+<article id="body" class="pane">
+<figure data-file="cover.png" data-marker="COVER PNG"><a href="../../assets/keycloak-medium-article/cover.png"><img alt="Keycloak cover showing the browser, identity provider, and protected API." loading="lazy" src="../../assets/keycloak-medium-article/cover.png"></a><figcaption><div class="image-meta"><a download href="../../assets/keycloak-medium-article/cover.png">Download cover.png</a><details><summary>Alt text</summary><p>Keycloak cover showing the browser, identity provider, and protected API.</p></details></div></figcaption></figure>
+<p>You have a small application and want people to sign in with a shared company account. Keycloak can authenticate the user and issue tokens. Your application still decides what each user can do, and your API enforces that decision on each protected request.</p>
+<h2 id="section-1-1-start-with-the-realm-client-and-user">1. Start with the realm, client, and user</h2>
+<ul>
+<li>A <strong>realm</strong> holds its own users, clients, roles, and authentication configuration. Create an application realm and reserve <code>master</code> for Keycloak administration.</li>
+<li>A <strong>client</strong> represents an application in the realm. It controls how the app signs users in and which callback URLs Keycloak accepts.</li>
+<li>A <strong>user</strong> signs in to the realm. Roles and groups can help represent permissions and membership, but your API still has to enforce its access rules.</li>
+</ul>
+<p><a href="https://www.keycloak.org/getting-started/getting-started-docker">Keycloak Docker quickstart</a> · <a href="https://www.keycloak.org/docs/latest/server_admin/">Server Administration Guide</a></p>
+<h2 id="section-2-2-run-keycloak-locally">2. Run Keycloak locally</h2>
+<p>Use Docker and Bash or Git Bash. Pick a password used only for this local lab. The container listens on loopback, and Docker removes it when it stops. Use a browser on the same machine.</p>
+<pre><code class="language-bash">read -rsp 'Local Keycloak admin password: ' KC_BOOTSTRAP_ADMIN_PASSWORD
+printf '\n'
+export KC_BOOTSTRAP_ADMIN_PASSWORD
+docker run --rm --name keycloak-lab \
+  -p 127.0.0.1:8080:8080 \
+  -e KC_BOOTSTRAP_ADMIN_USERNAME=lab-admin \
+  -e KC_BOOTSTRAP_ADMIN_PASSWORD \
+  quay.io/keycloak/keycloak:26.8.3 start-dev
+unset KC_BOOTSTRAP_ADMIN_PASSWORD
+</code></pre>
+<p>Open <code>http://localhost:8080/admin/</code>. Create a realm named <code>demo</code>, then create an enabled user <code>alex</code> in that realm. Fill in the profile fields and set a lab password in <strong>Credentials</strong>. Turn <strong>Temporary</strong> off for this exercise. Verify that <code>alex</code> can sign in at <code>http://localhost:8080/realms/demo/account/</code>. <a href="https://www.keycloak.org/getting-started/getting-started-docker">Keycloak Docker quickstart</a></p>
+<h2 id="section-3-3-register-a-browser-application">3. Register a browser application</h2>
+<p>In <code>demo</code>, create an <strong>OpenID Connect</strong> client called <code>browser-demo</code>. Turn <strong>Client authentication</strong> off because this browser app is a public client. Keep <strong>Standard flow</strong> enabled and turn <strong>Direct access grants</strong> off. Set the valid redirect URI and web origin as shown below. In the client’s advanced settings, set the PKCE code challenge method to <code>S256</code>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Lab value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Valid redirect URI</td>
+<td><code>http://localhost:5173/</code></td>
+</tr>
+<tr>
+<td>Web origin</td>
+<td><code>http://localhost:5173</code></td>
+</tr>
+<tr>
+<td>PKCE code challenge method</td>
+<td><code>S256</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="https://www.keycloak.org/securing-apps/javascript-adapter">Keycloak JavaScript adapter</a> · <a href="https://www.keycloak.org/docs/latest/server_admin/">Keycloak client settings</a></p>
+<h2 id="section-4-4-sign-in-from-the-browser-app">4. Sign in from the browser app</h2>
+<p>In another terminal, use a Node.js version supported by Vite and scaffold a vanilla project. If the scaffolder offers to install dependencies and start the server, decline so you can edit the starter file first.</p>
+<pre><code class="language-bash">npm create vite@latest keycloak-browser-lab -- --template vanilla
+cd keycloak-browser-lab
+npm install keycloak-js
+</code></pre>
+<p>Replace the contents of <code>src/main.js</code> with the following. The page displays the login result and keeps token handling inside the adapter.</p>
+<pre><code class="language-javascript">import Keycloak from 'keycloak-js';
+
+const keycloak = new Keycloak({
+  url: 'http://localhost:8080',
+  realm: 'demo',
+  clientId: 'browser-demo',
+});
+
+const output = document.querySelector('#app');
+
+try {
+  const authenticated = await keycloak.init({
+    onLoad: 'login-required',
+    pkceMethod: 'S256',
+    checkLoginIframe: false,
+  });
+  output.textContent = authenticated ? 'Signed in to the demo realm.' : 'Sign-in required.';
+} catch {
+  output.textContent = 'Sign-in failed. Check the realm, client, and callback URL.';
+}
+</code></pre>
+<pre><code class="language-bash">npm run dev -- --host localhost --port 5173 --strictPort
+</code></pre>
+<p>Open <code>http://localhost:5173/</code> in a private window and sign in as <code>alex</code>. Keycloak redirects the browser back to the app, which should show the signed-in message. Use the exact hostname and port you registered. <a href="https://vite.dev/guide/">Vite setup</a> · <a href="https://www.keycloak.org/securing-apps/javascript-adapter">Keycloak JavaScript adapter</a></p>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/keycloak-medium-article/diagram-01.png"><img alt="The browser starts sign-in at Keycloak, receives an authorization code, and exchanges it using the original PKCE verifier." loading="lazy" src="../../assets/keycloak-medium-article/diagram-01.png"></a><figcaption><p data-caption="">Figure 1. The browser application completes the code exchange before it can use an access token.</p><div class="image-meta"><a download href="../../assets/keycloak-medium-article/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>The browser starts sign-in at Keycloak, receives an authorization code, and exchanges it using the original PKCE verifier.</p></details></div></figcaption></figure>
+<h2 id="section-5-5-use-the-right-token-at-the-right-boundary">5. Use the right token at the right boundary</h2>
+<p>The <strong>ID token</strong> tells the client about the authenticated session. The <strong>access token</strong> is what the application sends to an API. A <strong>refresh token</strong>, when issued, lets the client request fresh tokens under the session policy. The API should use a trusted library to validate the access token’s signature, expected issuer, audience, and expiry before applying an authorization rule.</p>
+<p>For example, a token from the right realm can still target a different API. Configure an audience for the intended API and verify that the API enforces it. Keep bearer tokens out of logs. The JavaScript adapter stores access and refresh tokens in memory. <a href="https://www.keycloak.org/securing-apps/oidc-layers">Keycloak OpenID Connect guidance</a> · <a href="https://www.keycloak.org/docs/latest/server_admin/#_audience">Keycloak audience configuration</a></p>
+<h2 id="section-6-6-move-toward-production">6. Move toward production</h2>
+<p>Start with a stable HTTPS issuer, a supported external database, and a reverse proxy or load balancer configured for your TLS model. Use scoped administrative access and rehearse restoring the database before onboarding applications. Confirm that the issuer advertised by discovery is the issuer your clients and APIs validate. <a href="https://www.keycloak.org/server/configuration-production">Keycloak production configuration</a> · <a href="https://www.keycloak.org/server/hostname">Hostname configuration</a></p>
+<h2 id="section-7-key-takeaways">Key takeaways</h2>
+<p>A successful redirect proves that the app can sign a user in. API access is a separate check. Before handing the integration to another team, verify the exact callback, the issuer and audience expected by the API, and a request from a user without the required permission.</p>
+</article>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

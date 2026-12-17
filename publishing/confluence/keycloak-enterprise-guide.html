@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keycloak Enterprise Guide: OpenID Connect and Production Operations</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#confluence">Confluence guides</a><a href="../../KEYCLOAK_ENTERPRISE_GUIDE.md">Markdown source</a></div></header>
+  <main>
+    <h1 id="title">Keycloak Enterprise Guide: OpenID Connect and Production Operations</h1>
+
+    <div class="toolbar"><button type="button" data-copy="title">Copy title</button><button type="button" data-copy="body" data-rich class="primary">Copy formatted body</button></div>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+    <p class="hint">Paste the title into the Confluence page title, then paste the body. Replace each upload marker with its PNG. Add a Table of Contents macro if you want an outline on the Confluence page. Use /code for any examples that paste as regular text. <a href="https://support.atlassian.com/confluence-cloud/docs/display-files-and-images/">Confluence image uploads</a> · <a href="https://support.atlassian.com/confluence-cloud/docs/insert-elements-into-a-page/">Confluence editor elements</a></p>
+    <p><a href="../confluence-images.zip" download>Download the Confluence diagram PNG bundle</a></p>
+    <details class="outline"><summary>On this page</summary><ol><li><a href="#section-1-executive-summary">Executive summary</a></li><li><a href="#section-2-1-architecture-and-trust-boundaries">1. Architecture and trust boundaries</a></li><li><a href="#section-3-2-realm-and-client-design">2. Realm and client design</a></li><li><a href="#section-4-3-hands-on-lab">3. Hands-on lab</a></li><li><a href="#section-5-4-token-validation-and-authorization">4. Token validation and authorization</a></li><li><a href="#section-6-5-hostname-tls-and-reverse-proxy">5. Hostname, TLS, and reverse proxy</a></li><li><a href="#section-7-6-persistence-availability-and-capacity">6. Persistence, availability, and capacity</a></li><li><a href="#section-8-7-administration-federation-and-secrets">7. Administration, federation, and secrets</a></li><li><a href="#section-9-8-health-metrics-and-incident-signals">8. Health, metrics, and incident signals</a></li><li><a href="#section-10-9-upgrades-and-recovery">9. Upgrades and recovery</a></li><li><a href="#section-11-10-troubleshooting-runbook">10. Troubleshooting runbook</a></li><li><a href="#section-12-11-production-readiness-checklist">11. Production readiness checklist</a></li></ol></details>
+<article id="body" class="pane">
+<ul>
+<li><strong>Audience</strong> — Platform engineers, SREs, identity administrators, security engineers, and application owners</li>
+<li><strong>Target environment</strong> — Keycloak 26.x, HTTPS ingress, and a supported external PostgreSQL database. Verify the exact version and upgrade path before deployment.</li>
+<li><strong>Suggested Confluence location</strong> — Infrastructure Architecture / Platform Engineering / Identity and Access Management</li>
+</ul>
+<h2 id="section-1-executive-summary">Executive summary</h2>
+<p>Keycloak can provide a common sign-in service and issue tokens for multiple applications. In production, treat the issuer URL, signing keys, database, and application client configuration as dependencies. This guide starts with a local realm and discovery check, then covers API enforcement, high availability, and recovery.</p>
+<h2 id="section-2-1-architecture-and-trust-boundaries">1. Architecture and trust boundaries</h2>
+<figure data-file="diagram-01.png" data-marker="FIGURE 1 PNG"><a href="../../assets/keycloak-enterprise-guide/diagram-01.png"><img alt="Browsers reach Keycloak through an HTTPS proxy. Keycloak uses PostgreSQL, while APIs validate access tokens against the configured issuer and public keys." loading="lazy" src="../../assets/keycloak-enterprise-guide/diagram-01.png"></a><figcaption><p data-caption="">Figure 1. Production sign-in and API token-validation paths.</p><div class="image-meta"><a download href="../../assets/keycloak-enterprise-guide/diagram-01.png">Download diagram-01.png</a><details><summary>Alt text</summary><p>Browsers reach Keycloak through an HTTPS proxy. Keycloak uses PostgreSQL, while APIs validate access tokens against the configured issuer and public keys.</p></details></div></figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Responsibility</th>
+<th>Operational dependency</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Public HTTPS endpoint</td>
+<td>Exposes the issuer and sign-in endpoints</td>
+<td>DNS, TLS, trusted proxy configuration</td>
+</tr>
+<tr>
+<td>Keycloak nodes</td>
+<td>Run authentication, issue tokens, and expose discovery and public keys</td>
+<td>Database availability, capacity, and cluster health</td>
+</tr>
+<tr>
+<td>PostgreSQL</td>
+<td>Persists realm and service data</td>
+<td>Connection limits, backups, and tested restore</td>
+</tr>
+<tr>
+<td>Application client</td>
+<td>Starts sign-in and handles the callback</td>
+<td>Exact callback and logout URLs, client type, session design</td>
+</tr>
+<tr>
+<td>Resource server</td>
+<td>Validates the access token and enforces permissions</td>
+<td>Expected issuer, audience, signing keys, and access policy</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="https://www.keycloak.org/server/configuration-production">Keycloak production configuration</a> · <a href="https://www.keycloak.org/server/db">Keycloak database configuration</a></p>
+<h2 id="section-3-2-realm-and-client-design">2. Realm and client design</h2>
+<p>Reserve <code>master</code> for administration. Define application realms around ownership, identity, and configuration boundaries. Record who approves changes to client flows, scopes, and protocol mappers. Select the client type for each application and narrow its permissions to the intended use.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Application</th>
+<th>Client approach</th>
+<th>What to check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Browser SPA</td>
+<td>Public OIDC client with Authorization Code and PKCE <code>S256</code></td>
+<td>Exact redirect URI and origin. Browser bundle contains no client credential.</td>
+</tr>
+<tr>
+<td>Server-rendered web app</td>
+<td>Confidential OIDC client with server-side token handling</td>
+<td>Protect the client credential. Scope and secure the application’s session cookie.</td>
+</tr>
+<tr>
+<td>Service acting on its own behalf</td>
+<td>Confidential client with service-account roles for Client Credentials</td>
+<td>Scope the service account to the APIs and roles it needs. Rotate credentials.</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="https://www.keycloak.org/securing-apps/javascript-adapter">Keycloak JavaScript adapter</a> · <a href="https://www.keycloak.org/securing-apps/oidc-layers">Keycloak OIDC endpoints and grant types</a></p>
+<h2 id="section-4-3-hands-on-lab">3. Hands-on lab</h2>
+<p>Use Docker and Bash or Git Bash on a disposable workstation environment. Start a local instance with a dedicated lab password and keep the process running while you work in another terminal.</p>
+<pre><code class="language-bash">read -rsp 'Local Keycloak admin password: ' KC_BOOTSTRAP_ADMIN_PASSWORD
+printf '\n'
+export KC_BOOTSTRAP_ADMIN_PASSWORD
+docker run --rm --name keycloak-lab \
+  -p 127.0.0.1:8080:8080 \
+  -e KC_BOOTSTRAP_ADMIN_USERNAME=lab-admin \
+  -e KC_BOOTSTRAP_ADMIN_PASSWORD \
+  quay.io/keycloak/keycloak:26.8.3 start-dev
+unset KC_BOOTSTRAP_ADMIN_PASSWORD
+</code></pre>
+<ol>
+<li>Open <code>http://localhost:8080/admin/</code> and create the realm <code>demo</code>.</li>
+<li>Create an enabled user <code>alex</code>, fill in profile fields, and set a lab password under <strong>Credentials</strong>. Turn <strong>Temporary</strong> off for the exercise.</li>
+<li>Sign in to <code>http://localhost:8080/realms/demo/account/</code> as <code>alex</code> using a private browser window.</li>
+<li>Register the OIDC client <code>browser-demo</code>. Enable Standard flow, turn off Client authentication and Direct access grants, and set PKCE to <code>S256</code>. Use <code>http://localhost:5173/</code> as the redirect URI and <code>http://localhost:5173</code> as the web origin if following the browser lab.</li>
+</ol>
+<p>Check the discovery document from the realm URL. The optional <code>jq</code> command verifies that the issuer agrees with your expected value and prints the public key endpoint.</p>
+<pre><code class="language-bash">issuer='http://localhost:8080/realms/demo'
+curl --fail --silent --show-error \
+  &quot;$issuer/.well-known/openid-configuration&quot; \
+  | jq -er --arg issuer &quot;$issuer&quot; 'select(.issuer == $issuer) | .jwks_uri'
+</code></pre>
+<p>The expected output is <code>http://localhost:8080/realms/demo/protocol/openid-connect/certs</code>. The Account Console verifies the test user. To validate the <code>browser-demo</code> registration as well, run the JavaScript adapter example from the companion tutorial and verify that the app displays the signed-in message. Stop the Docker process when finished. <a href="https://www.keycloak.org/getting-started/getting-started-docker">Keycloak Docker quickstart</a> · <a href="https://www.keycloak.org/securing-apps/javascript-adapter">JavaScript adapter</a></p>
+<h2 id="section-5-4-token-validation-and-authorization">4. Token validation and authorization</h2>
+<figure data-file="diagram-02.png" data-marker="FIGURE 2 PNG"><a href="../../assets/keycloak-enterprise-guide/diagram-02.png"><img alt="An API receives an access token, checks its signature and claims, evaluates permissions, then serves or rejects the request." loading="lazy" src="../../assets/keycloak-enterprise-guide/diagram-02.png"></a><figcaption><p data-caption="">Figure 2. The API checks the token and the caller’s permission before serving the request.</p><div class="image-meta"><a download href="../../assets/keycloak-enterprise-guide/diagram-02.png">Download diagram-02.png</a><details><summary>Alt text</summary><p>An API receives an access token, checks its signature and claims, evaluates permissions, then serves or rejects the request.</p></details></div></figcaption></figure>
+<p>Configure the API’s OIDC or JWT library with the expected issuer, audience, and supported signing algorithms. Use discovery and public keys from the trusted issuer and allow controlled key refresh on rotation. Validate the signature, audience, issuer, and validity times before enforcing the scopes or mapped roles appropriate to each operation. Configure the audience explicitly if the access token omits the intended resource server. <a href="https://www.keycloak.org/docs/latest/server_admin/#_audience">Keycloak audience configuration</a> · <a href="https://www.rfc-editor.org/rfc/rfc9068.html">JWT access-token profile</a></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Acceptance test</th>
+<th>Expected result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Valid access token with the required permission</td>
+<td>Protected request succeeds</td>
+</tr>
+<tr>
+<td>Valid access token from a user without that permission</td>
+<td>API denies access</td>
+</tr>
+<tr>
+<td>Expired token or token intended for a different API</td>
+<td>API rejects authentication</td>
+</tr>
+<tr>
+<td>New signing key after rotation</td>
+<td>API refreshes public keys and accepts a valid token under the new key</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-6-5-hostname-tls-and-reverse-proxy">5. Hostname, TLS, and reverse proxy</h2>
+<p>Use a stable external issuer such as <code>https://id.example.com/realms/workforce</code>. Configure the public hostname explicitly and verify that discovery, login redirects, and application configuration agree. For TLS re-encryption, validate the backend certificate at the proxy. Restrict backend access to the proxy. If using forwarded headers, configure the proxy to overwrite them and restrict which proxy addresses Keycloak trusts. <a href="https://www.keycloak.org/server/hostname">Hostname configuration</a> · <a href="https://www.keycloak.org/server/reverseproxy">Reverse proxy configuration</a></p>
+<p>Keep the management interface on private networking. If using a separate administrative hostname, enforce access restrictions at the proxy and network boundary. Check administrative paths on the public listener as part of the deployment test. <a href="https://www.keycloak.org/server/configuration-production">Keycloak production configuration</a> · <a href="https://www.keycloak.org/server/management-interface">Management interface</a></p>
+<h2 id="section-7-6-persistence-availability-and-capacity">6. Persistence, availability, and capacity</h2>
+<p>Use a PostgreSQL version supported by the selected Keycloak release. Plan for database failover and a combined connection budget across all replicas. Verify cache discovery and session behavior before scaling or draining nodes. Load-test login bursts and token refresh patterns, then test a node restart and a database failover. Include downstream identity providers and user directories in dependency monitoring. <a href="https://www.keycloak.org/server/db">Database configuration</a> · <a href="https://www.keycloak.org/server/caching">Distributed caches</a> · <a href="https://www.keycloak.org/high-availability/introduction">Keycloak high availability</a></p>
+<h2 id="section-8-7-administration-federation-and-secrets">7. Administration, federation, and secrets</h2>
+<ul>
+<li>Grant administrative access through scoped roles and named accounts. Set an owner for break-glass credentials and test that those credentials work through the planned access path.</li>
+<li>Scope client roles and token mappers to the application’s needs. Keep service-account grants separate from end-user permissions.</li>
+<li>When adding an external identity provider or directory, test first sign-in, account linking, group changes, and deprovisioning on representative accounts.</li>
+<li>Store application credentials in the platform secret store. Set a rotation owner and verify the application can pick up the new credential before retiring the old one.</li>
+</ul>
+<p><a href="https://www.keycloak.org/docs/latest/server_admin/">Keycloak Server Administration Guide</a></p>
+<h2 id="section-9-8-health-metrics-and-incident-signals">8. Health, metrics, and incident signals</h2>
+<figure data-file="diagram-03.png" data-marker="FIGURE 3 PNG"><a href="../../assets/keycloak-enterprise-guide/diagram-03.png"><img alt="The monitoring path combines Keycloak readiness, login success, token endpoint latency, and database health." loading="lazy" src="../../assets/keycloak-enterprise-guide/diagram-03.png"></a><figcaption><p data-caption="">Figure 3. Probe service readiness and measure the user flows that depend on it.</p><div class="image-meta"><a download href="../../assets/keycloak-enterprise-guide/diagram-03.png">Download diagram-03.png</a><details><summary>Alt text</summary><p>The monitoring path combines Keycloak readiness, login success, token endpoint latency, and database health.</p></details></div></figcaption></figure>
+<p>Enable health and metrics according to the deployed build. Route probes to the management interface and keep it private. Track sign-in success and latency, token endpoint errors, database pool usage, and proxy errors. Correlate application, proxy, and Keycloak logs with safe request identifiers. Exclude passwords and bearer tokens from logs and incident attachments. <a href="https://www.keycloak.org/observability/health">Keycloak health checks</a> · <a href="https://www.keycloak.org/observability/metrics">Keycloak metrics</a></p>
+<h2 id="section-10-9-upgrades-and-recovery">9. Upgrades and recovery</h2>
+<ol>
+<li>Read the upgrade notes for the exact source and target versions. Keep a record of themes, providers, custom flows, and client changes that must be checked.</li>
+<li>Back up the database and the associated deployment configuration. Include any signing material managed outside the database and document how it is restored.</li>
+<li>Rehearse the upgrade and restore in an isolated environment. Test sign-in, API authorization, logout, key discovery, and integrations with upstream identity providers.</li>
+<li>Follow the version-specific upgrade sequence. If the change includes a database schema migration, document the tested recovery sequence before changing production. A return to the earlier container image alone can be insufficient.</li>
+</ol>
+<p>Use realm export for the realm data supported by that operation. Use database backups and restore drills for production recovery. <a href="https://www.keycloak.org/docs/latest/upgrading/">Keycloak upgrading guide</a> · <a href="https://www.keycloak.org/server/importExport">Realm import and export</a></p>
+<h2 id="section-11-10-troubleshooting-runbook">10. Troubleshooting runbook</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to check first</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Browser callback fails</td>
+<td>Compare the selected client and exact registered scheme, host, port, and callback path</td>
+</tr>
+<tr>
+<td>App loops between the login page and callback</td>
+<td>Check the public hostname, proxy scheme, browser cookies, and application session handling</td>
+</tr>
+<tr>
+<td>API rejects tokens after successful login</td>
+<td>Check token type, expected issuer and audience, token validity times, and signing key refresh</td>
+</tr>
+<tr>
+<td>Signed-in user lacks access</td>
+<td>Check client and realm role mappings, selected scopes, and the API’s authorization rule</td>
+</tr>
+<tr>
+<td>Sign-in errors rise across applications</td>
+<td>Compare Keycloak readiness, proxy errors, database pool pressure, and upstream identity-provider health</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-12-11-production-readiness-checklist">11. Production readiness checklist</h2>
+<ul>
+<li>[ ] Public issuer, TLS trust, callbacks, and logout redirects tested.</li>
+<li>[ ] APIs validate access tokens and enforce least-privilege permissions.</li>
+<li>[ ] Management access and forwarded-header trust are restricted.</li>
+<li>[ ] Owners and alert thresholds exist for sign-in and token endpoint availability.</li>
+<li>[ ] Database restore, credential rotation, and an upgrade rehearsal have succeeded.</li>
+<li>[ ] Application and platform teams know how to verify recovery.</li>
+</ul>
+</article>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>

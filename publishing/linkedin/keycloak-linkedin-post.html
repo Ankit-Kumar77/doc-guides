@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keycloak LinkedIn drafts</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-header"><div><a href="../index.html">Publishing library</a><a href="../index.html#linkedin">LinkedIn drafts</a><a href="../../KEYCLOAK_LINKEDIN_POST.md">Markdown source</a></div></header>
+  <main>
+    <h1>Keycloak LinkedIn drafts</h1>
+    <p class="lede">Choose a draft and replace the Medium URL placeholder before posting.</p>
+    <p id="copy-status" class="status" role="status" aria-live="polite"></p>
+
+    <section class="pane"><h2>Discussion opener</h2><div class="toolbar"><button type="button" data-copy="post-1" class="primary">Copy post</button></div><pre class="linkedin-copy" id="post-1">A successful Keycloak login answers “Who signed in?” The API still needs to answer “Can this user do that?”
+
+I wrote a hands-on walkthrough that starts with a local Keycloak realm and follows a browser sign-in through OpenID Connect. It also shows what to check at the API boundary once the browser is signed in.
+
+[Paste Medium article URL]
+
+Which part usually takes your team longer to configure: browser sign-in or API permissions?
+
+#Keycloak #OpenIDConnect #IdentityAccessManagement #PlatformEngineering</pre></section>
+<section class="pane"><h2>Technical walkthrough</h2><div class="toolbar"><button type="button" data-copy="post-2" class="primary">Copy post</button></div><pre class="linkedin-copy" id="post-2">Three checks I make when onboarding an app to Keycloak:
+
+• Register the exact callback URI and browser origin.
+• Use Authorization Code with PKCE for the browser client.
+• Validate the access token at the API, including its issuer and audience, before evaluating permissions.
+
+I put those checks into one tutorial, starting with a disposable Docker lab and ending with the decisions a production deployment needs.
+
+[Paste Medium article URL]
+
+#Keycloak #OAuth2 #OIDC #DevOps</pre></section>
+<section class="pane"><h2>Short post</h2><div class="toolbar"><button type="button" data-copy="post-3" class="primary">Copy post</button></div><pre class="linkedin-copy" id="post-3">Set up a Keycloak realm, register a browser client, and complete your first OpenID Connect sign-in. The tutorial follows the code exchange and explains what the API needs to verify before granting access.
+
+[Paste Medium article URL]
+
+#Keycloak #OIDC #IdentityEngineering</pre></section>
+  </main>
+  <script src="../copy.js" defer></script>
+</body>
+</html>
