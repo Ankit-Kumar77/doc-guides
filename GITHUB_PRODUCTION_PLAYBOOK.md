@@ -1,4 +1,4 @@
-# GitHub Enterprise Guide: From First Repository to Production Governance
+# Managing GitHub Repositories with Branch Rules, Code Owners, and Release Rollbacks
 
 - **Audience** — Developers, engineering leads, platform teams, and repository administrators
 - **Target environment** — GitHub.com with Git and GitHub CLI. Verify feature availability for your plan, repository visibility, and permissions.
@@ -150,4 +150,4 @@ A merge commit may require identifying the correct mainline parent. Consult the 
 - [ ] Releases trace to a tested commit, tag, and deployment artifact.
 - [ ] Maintainers have practiced recovering a failed merge or release.
 
-For workflow YAML, runner choices, deployment environments, and automation security, continue with the [GitHub Actions Enterprise Guide](https://github.com/Ankit-Kumar77/doc-guides/blob/master/GITHUB_ACTIONS_ENTERPRISE_GUIDE.md).
+For workflow YAML, runner choices, deployment environments, and automation security, continue with the [GitHub Actions production playbook](https://github.com/Ankit-Kumar77/doc-guides/blob/master/GITHUB_ACTIONS_PRODUCTION_PLAYBOOK.md).

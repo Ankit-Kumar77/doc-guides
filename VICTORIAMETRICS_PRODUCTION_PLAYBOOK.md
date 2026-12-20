@@ -1,4 +1,4 @@
-# VictoriaMetrics and vmagent Enterprise Guide
+# Scaling VictoriaMetrics with vmagent, Deduplication, and Cardinality Controls
 
 - **Audience** — Platform Engineers, SREs, Monitoring Engineers, Infrastructure Architects
 - **Target Engine** — VictoriaMetrics v1.95+ / vmagent v1.95+ (Cluster & Single-Node)

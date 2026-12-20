@@ -1,4 +1,4 @@
-# Kubernetes Ingress Enterprise Guide
+# Troubleshooting Kubernetes Ingress and Planning a Gateway API Migration
 
 - **Audience** — Platform Engineers, SREs, DevOps Engineers, Kubernetes Administrators, Application Architects
 - **Kubernetes Target Version** — v1.24+ (API: `networking.k8s.io/v1`)

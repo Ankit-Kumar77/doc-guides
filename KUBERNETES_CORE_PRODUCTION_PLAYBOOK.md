@@ -1,4 +1,4 @@
-# Kubernetes Enterprise Guide
+# Running Kubernetes Workloads in Production with Scheduling, Scaling, and Recovery
 
 - **Audience** — Platform Engineers, SREs, Kubernetes Administrators, DevOps Architects, Systems Engineers
 - **Target Engine** — Kubernetes v1.28+ (CRI containerd / eBPF Cilium / API v1)

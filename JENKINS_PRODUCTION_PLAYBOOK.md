@@ -1,4 +1,4 @@
-# Jenkins and Shared Libraries Enterprise Guide
+# Running Jenkins on Kubernetes with Ephemeral Agents and Shared Libraries
 
 - **Audience** — Platform Engineers, SREs, DevOps Engineers, Pipeline Architects, Security Operations
 - **Target Engine** — Jenkins LTS v2.440+ (Configuration as Code v1.75+ / Pipeline v590+)

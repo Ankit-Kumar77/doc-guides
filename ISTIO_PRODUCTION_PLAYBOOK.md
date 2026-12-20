@@ -1,4 +1,4 @@
-# Istio Enterprise Guide
+# Operating Istio in Production with Envoy Diagnostics and Revision Upgrades
 
 - **Audience** — Platform engineers, SREs, Kubernetes administrators, and application owners
 - **Target engine** — Kubernetes with supported Istio sidecar mode and matching `istioctl`

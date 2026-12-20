@@ -1,4 +1,4 @@
-# NGINX Enterprise Guide
+# Operating NGINX as a Production Reverse Proxy with TLS, Rate Limits, and Caching
 
 - **Audience** — Platform Engineers, SREs, Edge Architects, DevOps Engineers, Security Engineers
 - **Target Engine** — NGINX Open Source v1.25+ / NGINX Plus (Linux epoll / kqueue)

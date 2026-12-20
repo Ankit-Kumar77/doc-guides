@@ -1,4 +1,4 @@
-# Apache Groovy Enterprise Guide
+# Groovy for Jenkins Pipelines with Closures, Shared Libraries, and CPS
 
 - **Audience** — Platform Engineers, SREs, Java/JVM Developers, Pipeline Engineers, Automation Architects
 - **Target Engine** — Apache Groovy v4.0+ (LTS / JVM 17+)

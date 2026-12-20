@@ -1,4 +1,4 @@
-# Docker Enterprise Guide
+# Docker in Production with Smaller Images, Resource Limits, and Container Security
 
 - **Audience** — Platform Engineers, SREs, Systems Engineers, DevOps Architects, Software Engineers
 - **Target Engine** — Docker Engine v25+ / containerd v1.7+ / BuildKit v0.12+ (OCI Compliant)

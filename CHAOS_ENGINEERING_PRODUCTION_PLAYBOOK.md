@@ -1,4 +1,4 @@
-# Chaos Engineering Enterprise Guide
+# Designing Kubernetes Chaos Experiments with Chaos Mesh and SLOs
 
 - **Audience** — Platform Engineers, SREs, Systems Engineers, DevOps Architects, Chaos Engineers
 - **Target Frameworks** — Chaos Mesh v2.6+ / LitmusChaos v3.0+ (CNCF Projects) / AWS FIS

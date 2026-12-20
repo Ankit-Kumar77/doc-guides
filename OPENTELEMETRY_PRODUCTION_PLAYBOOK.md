@@ -1,4 +1,4 @@
-# OpenTelemetry Enterprise Guide
+# Building a Production OpenTelemetry Pipeline with Collectors and Tail Sampling
 
 - **Audience** — Platform Engineers, SREs, Observability Engineers, Distributed Systems Architects, Backend Leads
 - **Specification Target** — OpenTelemetry v1.30+ (OTLP 1.0 / Collector v0.95+)

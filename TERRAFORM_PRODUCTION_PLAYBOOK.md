@@ -1,4 +1,4 @@
-# Terraform and OpenTofu Enterprise Guide
+# Operating Terraform and OpenTofu with Remote State, Environment Isolation, and CI
 
 - **Audience** — Platform Engineers, SREs, Cloud Architects, DevOps Engineers, Security Engineers
 - **Target Engine** — Terraform v1.5+ / OpenTofu v1.6+ (HCL2 Specification)

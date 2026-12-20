@@ -1,4 +1,4 @@
-# LiteLLM Enterprise Guide
+# Running a LiteLLM Gateway with Model Fallbacks, Spend Limits, and Observability
 
 - **Audience** — Platform Engineers, SREs, MLOps Architects, AI Application Leads, Cloud Security Engineers
 - **Target Engine** — LiteLLM Proxy v1.35+ / LiteLLM Python SDK (OpenAI-Compatible Spec)

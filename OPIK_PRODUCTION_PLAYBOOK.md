@@ -1,4 +1,4 @@
-# Opik Enterprise Guide
+# Tracing and Evaluating Production LLM Apps with Opik
 
 - **Audience** — Platform Engineers, SREs, MLOps Engineers, AI/LLM Application Architects, Data Scientists
 - **Target Engine** — Opik (Comet ML Open Source v1.0+ / Python & TypeScript SDKs)

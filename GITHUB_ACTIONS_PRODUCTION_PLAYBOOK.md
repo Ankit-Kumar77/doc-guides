@@ -1,4 +1,4 @@
-# GitHub Actions Enterprise Guide
+# Scaling GitHub Actions with Reusable Workflows, OIDC, and Ephemeral Runners
 
 - **Audience** — Platform Engineers, SREs, DevOps Architects, Security Operations, Software Leads
 - **Target Engine** — GitHub Actions (Cloud & GitHub Enterprise Server / Actions Runner Controller ARC v2)

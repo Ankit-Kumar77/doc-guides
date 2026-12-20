@@ -1,4 +1,4 @@
-# Keycloak Enterprise Guide: OpenID Connect and Production Operations
+# Running Keycloak in Production with TLS, PostgreSQL, and Token Validation
 
 - **Audience** — Platform engineers, SREs, identity administrators, security engineers, and application owners
 - **Target environment** — Keycloak 26.x, HTTPS ingress, and a supported external PostgreSQL database. Verify the exact version and upgrade path before deployment.

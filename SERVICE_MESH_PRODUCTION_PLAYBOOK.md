@@ -1,4 +1,4 @@
-# Service Mesh Enterprise Guide
+# Rolling Out a Service Mesh with Workload Identity, mTLS, and Rollback
 
 - **Audience** — Platform engineers, SREs, Kubernetes administrators, and service owners
 - **Target engine** — Kubernetes with Istio ambient mode. Verify the Istio, Kubernetes, CNI, and Gateway API version combination before deployment.
