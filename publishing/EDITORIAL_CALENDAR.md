@@ -15,6 +15,8 @@ Medium asks authors to disclose AI-generated or AI-assisted text and to identify
 
 The X drafts intentionally leave space for the live story link. Publish the Medium story first so its URL is available for the two social posts.
 
+After each tutorial and its LinkedIn post, publish the production playbook on Medium a few days later. Then share its separate LinkedIn follow-up with the live playbook URL. [Production playbook follow-up drafts](index.html#production-linkedin)
+
 | Day | Medium preview | LinkedIn draft | X draft |
 | --- | --- | --- | --- |
 | 1 | [GitHub](medium/github-medium-article.html) | [GitHub](linkedin/github-linkedin-post.html) | Learn GitHub with one small change. Edit a README on a branch, open a PR, merge it, and tag the result. That takes you from a local commit to a release you can point back to. |
