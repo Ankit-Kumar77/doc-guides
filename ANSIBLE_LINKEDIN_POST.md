@@ -72,4 +72,4 @@ I put together a clean, 6-minute read on Medium explaining how modern Ansible wo
 
 Drop a comment: What’s your favorite Ansible module? (`ansible.builtin.template` takes the crown for me!)
 
-#Kubernetes #Ansible #Cloud #DevOps #SRE
+#Kubernetes #Ansible #Cloud #DevOps #SRE #Automation
